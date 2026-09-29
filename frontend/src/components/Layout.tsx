@@ -16,6 +16,7 @@ import {
   ScrollText,
   Settings,
   SlidersHorizontal,
+  Sparkles,
   Users,
   Wallet,
   X,
@@ -69,6 +70,7 @@ export default function Layout() {
       title: null,
       items: [
         { to: '/', label: 'My desk', icon: <LayoutDashboard className="h-[18px] w-[18px]" /> },
+        { to: '/assistant', label: 'AI Assistant', icon: <Sparkles className="h-[18px] w-[18px]" /> },
         { to: '/leaves', label: 'My leave', icon: <ClipboardList className="h-[18px] w-[18px]" /> },
         { to: '/wfh', label: 'Work from home', icon: <Laptop className="h-[18px] w-[18px]" /> },
         ...(canApprove ? [{ to: '/approvals', label: 'Approvals', icon: <CheckSquare className="h-[18px] w-[18px]" />, badge: awaiting }] : []),

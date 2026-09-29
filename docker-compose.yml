@@ -13,5 +13,17 @@ services:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
       interval: 5s
       retries: 10
+  # Optional AI store (conversation checkpoints + pgvector policy index), kept apart from MySQL:
+  #   docker compose --profile ai up -d   then AI_STORE_URL=postgresql://ai:ai@localhost:5433/leavedesk_ai
+  ai-store:
+    profiles: ["ai"]
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: leavedesk_ai
+      POSTGRES_USER: ai
+      POSTGRES_PASSWORD: ai
+    ports: ["5433:5432"]
+    volumes: [ai-store-data:/var/lib/postgresql/data]
 volumes:
   mysql-data:
+  ai-store-data:

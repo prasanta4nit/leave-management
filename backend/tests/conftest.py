@@ -1,10 +1,15 @@
 import os
 import tempfile
 
-_db = os.path.join(tempfile.mkdtemp(), "test.db")
+_tmp = tempfile.mkdtemp()
+_db = os.path.join(_tmp, "test.db")
 os.environ["DATABASE_URL"] = f"sqlite:///{_db}"
 os.environ["AUTH_MODE"] = "dev"
 os.environ["EMAIL_ENABLED"] = "false"
+# AI assistant: separate throwaway store, deterministic offline brain, no injected faults.
+os.environ["AI_STORE_URL"] = f"sqlite:///{os.path.join(_tmp, 'ai_store.db')}"
+os.environ["AI_BRAIN"] = "rules"
+os.environ["AI_FAULT_INJECTION"] = ""
 
 import pytest  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
