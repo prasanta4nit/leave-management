@@ -30,7 +30,7 @@ export class ApiError extends Error {
   }
 }
 
-async function authHeaders(): Promise<Record<string, string>> {
+export async function authHeaders(): Promise<Record<string, string>> {
   if (config.authMode === 'dev') {
     const email = devUser.get();
     return email ? { 'X-Dev-User': email } : {};

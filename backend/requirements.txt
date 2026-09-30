@@ -9,3 +9,15 @@ email-validator==2.2.0
 PyJWT[crypto]==2.10.1
 boto3>=1.35.0
 openpyxl==3.1.5
+# AI assistant (app/ai)
+httpx==0.28.1
+langgraph==1.2.12
+langgraph-checkpoint-sqlite==3.1.1
+aiosqlite==0.22.1
+anthropic==1.9.0
+mcp==1.12.4
+jsonschema>=4.20
+# Optional, for AI_STORE_URL=postgresql://... (pgvector + Postgres checkpoints):
+#   psycopg[binary]>=3.2  langgraph-checkpoint-postgres>=3.0
+# Optional, for AI_EMBEDDINGS=fastembed (local sentence embeddings):
+#   fastembed>=0.4

@@ -4,6 +4,7 @@ import Layout from './components/Layout';
 import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
 import Approvals from './pages/Approvals';
+import Assistant from './pages/Assistant';
 import CalendarPage from './pages/Calendar';
 import Dashboard from './pages/Dashboard';
 import Directory from './pages/Directory';
@@ -36,6 +37,7 @@ export default function App() {
     <Routes>
       <Route element={<Layout />}>
         <Route index element={<Dashboard />} />
+        <Route path="assistant" element={<Assistant />} />
         <Route path="leaves" element={<Leaves />} />
         <Route path="wfh" element={<Wfh />} />
         <Route path="approvals" element={<Guard when={approver}><Approvals /></Guard>} />

@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from mangum import Mangum
 
+from .ai.router import router as ai_router
 from .config import get_settings
 from .database import SessionLocal
 from .db_upgrade import upgrade_schema_safely
@@ -29,6 +30,7 @@ app.add_middleware(
 
 for r in (admin, employees, catalog, leaves, approvals, services, calendar, dashboard, reports):
     app.include_router(r.router, prefix="/api")
+app.include_router(ai_router, prefix="/api")  # AI Assistant: /api/v1/ai/*
 
 
 @app.get("/api/health")

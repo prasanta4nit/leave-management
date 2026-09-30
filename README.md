@@ -26,6 +26,7 @@ CloudFront serves the SPA and also forwards `/api/*` to API Gateway, so the brow
 | **Reports** | Utilization, employee history, department-wise, monthly/yearly. Every report exports to CSV and Excel. Managers only see their own reporting tree |
 | **Notifications (SES)** | Emails for applications, decisions, manager→HR escalation, cancellations and WFH, plus scheduled reminders for requests pending too long |
 | **Admin** | Employees (creating one also creates their Cognito login), departments, designations, reporting lines (circular reporting is blocked), leave policies, holidays, approval settings, system settings, balance adjustments, audit log |
+| **AI Assistant** | A LangGraph agent in the app (**AI Assistant** in the sidebar): answers from live LeaveDesk data and cited HR policies, works out eligibility for dates (holidays, balance, team clashes), asks when a request is ambiguous, and submits, cancels, approves or rejects only after you confirm. See [AI Assistant](#ai-assistant) |
 
 **Roles:** `EMPLOYEE`, `HR`, `ADMIN` are stored on the employee record. **Managers are not a role.** Anyone with active direct reports is treated as a manager automatically.
 
@@ -39,6 +40,7 @@ backend/            FastAPI app (app/), tests/, requirements*.txt
   app/services/     balances & accrual, approvals, working-day maths, SES, Cognito, settings
   app/routers/      employees, catalog, leaves, approvals, services (WFH), calendar,
                     dashboard, reports, admin
+  app/ai/           AI assistant: LangGraph agent, tools, MCP server, RAG, evaluation suite
   app/seed.py       demo data (22 employees, policies, holidays, sample requests)
   app/bootstrap.py  first-run setup for production (tables + policies + first admin)
 frontend/           Vite + React 18 + TypeScript + Tailwind + TanStack Query
@@ -79,7 +81,7 @@ In dev auth mode the login screen lists every employee, so you can sign in as an
 
 Dev mode trusts an `X-Dev-User` header. **Never** deploy with `AUTH_MODE=dev`.
 
-**Tests:** `cd backend && pytest`. There are 36 end-to-end tests covering the dashboards and notifications, country leave policies, country calendars (per-country weekends and holidays, assignment and overrides), the workflow, balances, accrual, carry-forward, overlaps, half-day leave, permissions, reports/exports and jobs.
+**Tests:** `cd backend && pytest`. There are 88 tests: 52 for the AI assistant (including its evaluation suite) and 36 end-to-end tests covering the dashboards and notifications, country leave policies, country calendars (per-country weekends and holidays, assignment and overrides), the workflow, balances, accrual, carry-forward, overlaps, half-day leave, permissions, reports/exports and jobs.
 
 ## Deploy to AWS
 
@@ -126,3 +128,120 @@ Admins can also run these from **Admin → Settings**.
 - **Approval routing** (`services/approvals.py`) is shared by leave and WFH requests. Employees without an active manager go to HR. Nobody can approve their own request, except an Admin (usually the CEO), and you can turn on auto-approval for that case.
 - **Audit:** every approval action is written to `request_history` (visible in Approvals → History and on each request). Admin changes go to `audit_logs` with before/after values.
 - **Schema:** `Base.metadata.create_all` runs from `bootstrap` and `seed`. Columns added after the first release are created by `app/db_upgrade.py` when the app starts. It's idempotent, and the database user needs `ALTER`. If the schema starts to change often, move to Alembic.
+
+## AI Assistant
+
+The assistant is an agent inside LeaveDesk, not a separate app. The existing API and database remain the source of truth: the agent **never queries the database**. Every fact comes from the existing REST routes, called in-process with the signed-in user's own credentials, so the backend enforces validation, business rules and permissions exactly as it does for the UI.
+
+```
+LeaveDesk UI ── AI Assistant page ──► POST /api/v1/ai/chat (SSE)
+                                          │
+                                   LangGraph agent  ◄── AgentContext (from the authenticated user, never from the model)
+               ┌──────────────────────┼─────────────────────────┐
+         Claude / rule brain     LeaveDesk tools             Policy RAG           Checkpoints (memory, paused approvals)
+                                      │                        │                         │
+                          LeaveDesk MCP server ──(fallback)──┐ │                 AI store (SQLite or Postgres,
+                                      │                      │ │                  separate from MySQL)
+                                      └──► existing REST routes ──► services ──► MySQL
+```
+
+### The graph
+
+`app/ai/graph.py`: **context → intent analyzer → request planner → tool selection ⇄ tool execution → result analyzer**, then conditionally **clarify**, **respond**, or **prepare action → human approval (`interrupt`) → execute → verify → respond**.
+
+The planner decides which information an intent needs; a balance question calls only `get_leave_balance`. The analyzer re-plans from what comes back:
+
+- no leave type given → evaluate each candidate leave type;
+- paid balance exhausted → also check unpaid leave;
+- no policy section found → search once more with a broader query.
+
+It asks the user when something is ambiguous (two matching requests, two people with the same name), and it never loops more than `AI_MAX_TOOL_ROUNDS` times.
+
+Safety is built into the structure, not the prompts:
+
+- **Identity** comes from `AgentContext`, which is built from the authenticated user. Tools accept other people only by name, and LeaveDesk decides whether the caller may see them. A 403 is explained to the user, never worked around.
+- **Writes** (`create_leave_request`, `cancel_leave_request`, `decide_request`) are never offered to the model. They run only in the `execute_action` node, after the graph resumes from an approval, and each approval id executes at most once. The result is then read back from LeaveDesk (`verify`).
+- **Required steps** always run, even if the model skips them. For example, the `calculate_leave_days` dry run happens before any submission.
+- **Grounding**: numbers come from tool results, and policy statements come from retrieved sections with the section cited. If a tool still fails after retries, the answer says what couldn't be verified instead of estimating.
+- **Trace** events show the node, tool, transport, status, a short result and the duration. They never contain model reasoning.
+
+### Brains
+
+| `AI_BRAIN` | What it does |
+|---|---|
+| `claude` | Uses Claude (`AI_MODEL`, default `claude-opus-5-5`) through the Anthropic SDK: structured-output intent extraction, strict read-only tool definitions with `tool_choice: auto`, and a streamed, grounded answer. Adaptive thinking with per-step effort (`AI_EFFORT_*`). Server-side refusal fallbacks (`fallbacks: "default"`) are on by default (`AI_LLM_FALLBACKS`). If a Claude call fails, that step falls back to the rule brain and the trace records it |
+| `rules` | Deterministic, offline intent rules and templated answers. Used by the evaluation suite, and when no API key is configured |
+| `auto` (default) | `claude` when `ANTHROPIC_API_KEY` is set, otherwise `rules` |
+
+### Tools and MCP
+
+`app/ai/tools.py` defines each tool once: a schema plus an implementation that calls an existing endpoint. The read tools are:
+
+- `get_employee_profile`, `search_employees`, `get_team_members`
+- `get_leave_balance`, `get_leave_types`, `get_leave_history`, `get_leave_requests`, `get_leave_request`
+- `get_holidays`, `get_team_calendar`
+- `calculate_leave_days` (→ `POST /leaves/preview`)
+- `get_leave_policy` (RAG)
+- `get_pending_approvals`, `get_leave_report`, `get_org_overview`
+
+The three write tools are listed above. Transient failures are retried; a `4xx` response is treated as an answer, not retried.
+
+The **LeaveDesk MCP server** (`app/ai/mcp_server.py`) serves the same specs as `employee.get_profile`, `leave.get_balance`, `holiday.get_calendar`, `calendar.get_team_calendar`, `policy.get_policy`, `leave.create_request` and so on.
+
+With `AI_TOOL_TRANSPORT=mcp` (the default), the agent calls tools through MCP: an in-process server over memory streams, or a standalone server at `AI_MCP_URL`. When MCP is unavailable it falls back to direct REST calls. Writes fall back only when the request provably never reached the server.
+
+```bash
+python -m app.ai.mcp_server                    # stdio, e.g. for a desktop MCP host (set LEAVEDESK_DEV_USER or LEAVEDESK_TOKEN)
+python -m app.ai.mcp_server --transport http   # streamable HTTP on :8765/mcp; forwards Authorization / X-Dev-User
+```
+
+Write tools are annotated as not read-only, so MCP hosts ask before calling them.
+
+### HR policies (RAG)
+
+Policy documents are markdown files in `app/ai/policies/`: leave, carry forward, casual, sick, holiday, maternity, paternity, WFH, and the India, Israel and Ukraine HR policies. **These are sample texts; replace them with your approved policies.**
+
+- **Chunking and country filtering**: documents are chunked by numbered section. A section can be limited to certain countries with `<!-- countries: IN -->`, and retrieval returns only the sections for the employee's country.
+- **Retrieval** is hybrid: hashed-feature embeddings plus BM25, with an absolute relevance floor, so an unrelated question gets "not found" rather than a loosely matching section.
+- **Vector store**: SQLite by default, or **pgvector** with `AI_STORE_URL=postgresql://...`. For pgvector, run `docker compose --profile ai up -d` and `pip install "psycopg[binary]" langgraph-checkpoint-postgres`.
+- **Managing documents**: HR and Admin users can add or replace documents under **AI Assistant → Policies**, or with `PUT /api/v1/ai/policies/{id}`. The index rebuilds automatically; `python -m app.ai.rag --reindex` rebuilds it by hand.
+
+### API
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /api/v1/ai/chat` | Body `{message, conversation_id?}`. Returns server-sent events with `Accept: text/event-stream` (`run`, `trace`, `token`, `message`, `approval`, `done`), JSON otherwise. Typing "yes" or "no" answers a pending approval; any other message drops it |
+| `POST /api/v1/ai/chat/{id}/approval` | Body `{action_id, approved, comment?, leave_type?}`. Resumes the paused graph |
+| `GET/DELETE /api/v1/ai/conversations[/{id}]` | Your own conversations (thread ids are scoped to the employee) |
+| `GET /api/v1/ai/policies[/{id}]`, `PUT/DELETE` (HR) | The policy library and source documents |
+| `GET /api/v1/ai/admin/runs`, `/admin/metrics` (HR) | Observability: one row per run with intent, tools, errors, fallbacks and latency. No message text is stored |
+
+Setting `LANGSMITH_TRACING=true` with a LangSmith key also sends LangGraph traces to LangSmith.
+
+### Evaluation
+
+```bash
+cd backend
+python -m app.ai.evals                  # rule brain, throwaway database, 22 cases
+python -m app.ai.evals --brain claude   # the same cases against Claude (uses your API key and credits)
+python -m app.ai.evals --case ambiguous_date --json report.json
+```
+
+The 22 cases cover:
+
+- **Answers**: balance, holidays, eligibility with a holiday in the range, insufficient balance, holiday-only dates, team conflicts, grounded and missing policies
+- **The ambiguous "next week" flow**: ask → resolve → approve → create → verify
+- **Actions**: create, decline and cancel; manager approval and disambiguation
+- **Access**: unauthorized balance lookup and unauthorized approval
+- **Recovery**: tool failure, flaky tools, MCP failure
+- **Context**: follow-up memory, multiple countries, HR overview
+
+Each check is scored under one dimension: tool selection, tool arguments, policy grounding, authorization, human approval, final answer or error handling. Writes are checked against the database, not the agent's own report. The suite also runs under `pytest`.
+
+To demonstrate recovery in the UI (dev auth mode only), set `AI_FAULT_INJECTION=get_leave_balance=error` (or `=flaky`, or `mcp=down`).
+
+### Deploying the assistant
+
+- **Streaming and timeouts**: API Gateway buffers Lambda responses, so events arrive together at the end instead of streaming, and the current 29 s Lambda timeout is short for a multi-step Claude turn. In production, run the API (or just `/api/v1/ai/*`) on a container service, or on a Lambda function URL with response streaming and a longer timeout.
+- **Persistence**: the default SQLite AI store lives on local disk. On Lambda, set `AI_STORE_URL=postgresql://...` so conversations and pending approvals survive across instances.
+- **Secrets**: provide `ANTHROPIC_API_KEY` from Secrets Manager or SSM rather than as plain environment configuration.
