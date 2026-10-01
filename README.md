@@ -81,7 +81,7 @@ In dev auth mode the login screen lists every employee, so you can sign in as an
 
 Dev mode trusts an `X-Dev-User` header. **Never** deploy with `AUTH_MODE=dev`.
 
-**Tests:** `cd backend && pytest`. There are 88 tests: 52 for the AI assistant (including its evaluation suite) and 36 end-to-end tests covering the dashboards and notifications, country leave policies, country calendars (per-country weekends and holidays, assignment and overrides), the workflow, balances, accrual, carry-forward, overlaps, half-day leave, permissions, reports/exports and jobs.
+**Tests:** `cd backend && pytest`. There are 107 tests: 62 for the AI assistant (including its evaluation suite) and 45 end-to-end tests covering the leave reason and CC rules, the dashboards and notifications, country leave policies, country calendars (per-country weekends and holidays, assignment and overrides), the workflow, balances, accrual, carry-forward, overlaps, half-day leave, permissions, reports/exports and jobs.
 
 ## Deploy to AWS
 
@@ -160,6 +160,7 @@ It asks the user when something is ambiguous (two matching requests, two people 
 Safety is built into the structure, not the prompts:
 
 - **Identity** comes from `AgentContext`, which is built from the authenticated user. Tools accept other people only by name, and LeaveDesk decides whether the caller may see them. A 403 is explained to the user, never worked around.
+- **Leave applications follow the same rules as the form**: once the dates check out, the assistant asks for the reason if it is missing or shorter than `LEAVE_REASON_MIN_LENGTH` (30 characters) and stores it in the user's own words. People named for CC ("cc Priya", "keep neha@… in CC", "cc my manager") are looked up in the directory; names it can't match are flagged on the card, never guessed. The card lets the user edit the reason and the CC list (the same `EmailChips` field as the form); LeaveDesk still validates both on submit.
 - **Writes** (`create_leave_request`, `cancel_leave_request`, `decide_request`) are never offered to the model. They run only in the `execute_action` node, after the graph resumes from an approval, and each approval id executes at most once. The result is then read back from LeaveDesk (`verify`).
 - **Required steps** always run, even if the model skips them. For example, the `calculate_leave_days` dry run happens before any submission.
 - **Grounding**: numbers come from tool results, and policy statements come from retrieved sections with the section cited. If a tool still fails after retries, the answer says what couldn't be verified instead of estimating.
@@ -211,7 +212,7 @@ Policy documents are markdown files in `app/ai/policies/`: leave, carry forward,
 | Endpoint | Purpose |
 |---|---|
 | `POST /api/v1/ai/chat` | Body `{message, conversation_id?}`. Returns server-sent events with `Accept: text/event-stream` (`run`, `trace`, `token`, `message`, `approval`, `done`), JSON otherwise. Typing "yes" or "no" answers a pending approval; any other message drops it |
-| `POST /api/v1/ai/chat/{id}/approval` | Body `{action_id, approved, comment?, leave_type?}`. Resumes the paused graph |
+| `POST /api/v1/ai/chat/{id}/approval` | Body `{action_id, approved, comment?, leave_type?, cc_emails?}` (for leave, `comment` is the reason). Resumes the paused graph |
 | `GET/DELETE /api/v1/ai/conversations[/{id}]` | Your own conversations (thread ids are scoped to the employee) |
 | `GET /api/v1/ai/policies[/{id}]`, `PUT/DELETE` (HR) | The policy library and source documents |
 | `GET /api/v1/ai/admin/runs`, `/admin/metrics` (HR) | Observability: one row per run with intent, tools, errors, fallbacks and latency. No message text is stored |
@@ -222,16 +223,16 @@ Setting `LANGSMITH_TRACING=true` with a LangSmith key also sends LangGraph trace
 
 ```bash
 cd backend
-python -m app.ai.evals                  # rule brain, throwaway database, 22 cases
+python -m app.ai.evals                  # rule brain, throwaway database, 25 cases
 python -m app.ai.evals --brain claude   # the same cases against Claude (uses your API key and credits)
 python -m app.ai.evals --case ambiguous_date --json report.json
 ```
 
-The 22 cases cover:
+The 25 cases cover:
 
 - **Answers**: balance, holidays, eligibility with a holiday in the range, insufficient balance, holiday-only dates, team conflicts, grounded and missing policies
-- **The ambiguous "next week" flow**: ask → resolve → approve → create → verify
-- **Actions**: create, decline and cancel; manager approval and disambiguation
+- **The ambiguous "next week" flow**: ask the dates → resolve → ask the reason → approve → create → verify
+- **Actions**: create (with the stored reason and CC checked in the database), decline and cancel; the mandatory reason (including a new request typed while it is being asked for); a CC name not in the directory; manager approval and disambiguation
 - **Access**: unauthorized balance lookup and unauthorized approval
 - **Recovery**: tool failure, flaky tools, MCP failure
 - **Context**: follow-up memory, multiple countries, HR overview

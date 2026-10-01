@@ -32,8 +32,9 @@ class ChatIn(BaseModel):
 class DecisionIn(BaseModel):
     action_id: str = Field(pattern=_ID)
     approved: bool
-    comment: str | None = Field(default=None, max_length=500)
+    comment: str | None = Field(default=None, max_length=1000)  # the leave reason, or an approval comment
     leave_type: str | None = Field(default=None, max_length=20)
+    cc_emails: list[str] | None = Field(default=None, max_length=25)  # leave only: the CC list as edited on the card
 
 
 class PolicyIn(BaseModel):
@@ -91,7 +92,7 @@ async def approval(conversation_id: str, body: DecisionIn, request: Request, str
         raise HTTPException(404, str(exc)) from exc
     if not state["pending_action"] or state["pending_action"]["id"] != body.action_id:
         raise HTTPException(409, "This action is no longer waiting for approval")
-    events = service.decide(ctx, cred, conversation_id, body.action_id, body.approved, body.comment, body.leave_type)
+    events = service.decide(ctx, cred, conversation_id, body.action_id, body.approved, body.comment, body.leave_type, body.cc_emails)
     return _sse(events) if _wants_stream(request, stream) else await collect(events)
 
 

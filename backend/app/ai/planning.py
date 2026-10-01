@@ -17,9 +17,10 @@ import re
 import uuid
 from datetime import date, timedelta
 
+from ..schemas import LEAVE_MAX_CC, LEAVE_REASON_MIN_LENGTH
 from .context import AgentContext
 from .dates import describe_range, week_start
-from .nlu import ACTION_INTENTS, DATE_INTENTS
+from .nlu import ACTION_INTENTS, DATE_INTENTS, EMAIL
 
 NEED_TOOLS = {
     "employee_profile": "get_employee_profile",
@@ -36,14 +37,16 @@ NEED_TOOLS = {
     "team_members": "get_team_members",
     "leave_report": "get_leave_report",
     "org_overview": "get_org_overview",
+    "cc_recipients": "search_employees",  # names to copy on a leave application, looked up in the directory
 }
-TOOL_NEEDS = {v: k for k, v in NEED_TOOLS.items()}
+INTERNAL_NEEDS = {"cc_recipients"}  # planned by the system itself, never proposed by a brain
+TOOL_NEEDS = {v: k for k, v in NEED_TOOLS.items() if k not in INTERNAL_NEEDS}
 NEED_LABELS = {
     "employee_profile": "Employee profile", "leave_balance": "Leave balance", "leave_types": "Leave types",
     "holidays": "Holiday calendar", "leave_policy": "Leave policy", "team_calendar": "Team calendar",
     "leave_calculation": "Leave calculation", "leave_history": "Leave history", "leave_requests": "Leave requests",
     "pending_approvals": "Pending approvals", "employee_search": "Directory", "team_members": "Team members",
-    "leave_report": "Utilization report", "org_overview": "Organization overview",
+    "leave_report": "Utilization report", "org_overview": "Organization overview", "cc_recipients": "CC recipients",
 }
 BASE_NEEDS = {
     "leave_balance": ["leave_balance"],
@@ -83,7 +86,17 @@ def required_needs(intent: dict) -> set[str]:
     req = set(REQUIRED_NEEDS.get(intent["type"], ()))
     if intent["type"] in DATE_INTENTS and not intent.get("leave_type"):
         req.add("leave_types")
+    if intent["type"] == "apply_leave" and cc_names(intent):
+        req.add("cc_recipients")  # people named for CC must be resolved to their directory addresses
     return req
+
+
+def cc_names(intent: dict) -> list[str]:
+    return [c for c in intent.get("cc") or [] if not EMAIL.fullmatch(c)]
+
+
+def reason_ok(reason: str | None) -> bool:
+    return len((reason or "").strip()) >= LEAVE_REASON_MIN_LENGTH
 
 
 def _need(name: str, why: str = "") -> dict:
@@ -92,7 +105,7 @@ def _need(name: str, why: str = "") -> dict:
 
 def plan(intent: dict, ctx: AgentContext) -> dict:
     t = intent["type"]
-    proposed = [n for n in intent.get("needs") or [] if n in NEED_TOOLS]
+    proposed = [n for n in intent.get("needs") or [] if n in NEED_TOOLS and n not in INTERNAL_NEEDS]
     names = proposed or list(BASE_NEEDS.get(t, []))
     if t == "policy_question" and not proposed and (intent.get("leave_type") or _RULE_QUESTION.search(intent.get("query") or "")):
         names.append("leave_types")  # ground the answer in the configured rules as well as the document
@@ -242,6 +255,42 @@ def calculation_calls(intent: dict, results: list[dict], need: dict) -> list[dic
     return [{"tool": "calculate_leave_days", "args": {**base, "leave_type": w}, "need": "leave_calculation"} for w in wanted if w not in done]
 
 
+def cc_calls(intent: dict, results: list[dict]) -> list[dict]:
+    done = {r["args"].get("query") for r in results if r.get("need") == "cc_recipients"}
+    return [{"tool": "search_employees", "args": {"query": name}, "need": "cc_recipients"} for name in cc_names(intent) if name not in done]
+
+
+def resolve_cc(intent: dict, results: list[dict], ctx: AgentContext) -> dict:
+    """Addresses to copy: typed addresses as given, names matched in the directory. Names with no
+    or several matches are reported, not guessed; the user can fix them on the card."""
+    emails: list[str] = []
+    people: dict[str, str] = {}  # email -> name, for display
+    unresolved: list[str] = []
+    ambiguous: list[dict] = []
+    for item in intent.get("cc") or []:
+        if EMAIL.fullmatch(item):
+            emails.append(item.lower())
+            continue
+        r = next((x for x in results if x.get("need") == "cc_recipients" and x["args"].get("query") == item), None)
+        if r is None or not r["ok"]:
+            unresolved.append(item)
+            continue
+        rows = r["data"]["employees"]
+        exact = [e for e in rows if e["full_name"].lower() == item.lower()]
+        firsts = [e for e in rows if e["first_name"].lower() == item.lower()]
+        pick = exact if len(exact) == 1 else firsts if len(firsts) == 1 else rows if len(rows) == 1 else []
+        if pick:
+            emails.append(pick[0]["email"].lower())
+            people[pick[0]["email"].lower()] = pick[0]["full_name"]
+        elif rows:
+            ambiguous.append({"name": item, "options": [e["full_name"] for e in rows[:5]]})
+        else:
+            unresolved.append(item)
+    unique = list(dict.fromkeys(emails))  # LeaveDesk itself drops the applicant's own address
+    return {"emails": unique[:LEAVE_MAX_CC], "names": people, "unresolved": unresolved, "ambiguous": ambiguous,
+            "dropped": unique[LEAVE_MAX_CC:]}
+
+
 def rule_calls(state: dict, ctx: AgentContext, only: set[str] | None = None) -> list[dict]:
     intent, results = state["intent"], state.get("results") or []
     calls: list[dict] = []
@@ -253,6 +302,9 @@ def rule_calls(state: dict, ctx: AgentContext, only: set[str] | None = None) -> 
                 continue
             cc = calculation_calls(intent, results, need)
             calls += cc or []
+            continue
+        if need["need"] == "cc_recipients":
+            calls += cc_calls(intent, results)
             continue
         call = call_for(need, intent, ctx)
         if call:
@@ -411,6 +463,10 @@ def analyze_results(state: dict, ctx: AgentContext, max_rounds: int) -> dict:
                     continue
             n["status"] = "done" if ok else "failed"
             continue
+        if n["need"] == "cc_recipients":
+            if not cc_calls(intent, results):  # every name has been looked up
+                n["status"] = "done"
+            continue
         if not rs:
             continue
         last = rs[-1]
@@ -440,6 +496,12 @@ def analyze_results(state: dict, ctx: AgentContext, max_rounds: int) -> dict:
         if f["kind"] == "ambiguous" and f.get("options"):
             clarify = {"missing": "employee" if "people" in f["message"] else "leave_type", "question": f"{f['message']}. Which one did you mean?",
                        "suggestions": f["options"][:5]}
+    if intent["type"] == "apply_leave":
+        obs["cc"] = resolve_cc(intent, results, ctx)
+        e = obs.get("eligibility") or {}
+        if e.get("status") == "eligible" and not reason_ok(intent.get("reason")) and not clarify:
+            # LeaveDesk requires a written reason: ask for it once the dates are known to work.
+            clarify = {"missing": "reason", "question": reason_question(e, intent.get("reason")), "suggestions": []}
     if intent["type"] in ("cancel_leave", "approve_request", "reject_request"):
         m = match_requests(intent, results, ctx)
         obs["matches"] = m
@@ -465,11 +527,24 @@ def analyze_results(state: dict, ctx: AgentContext, max_rounds: int) -> dict:
     return {"plan": needs, "observations": obs, "route": route, "clarify": clarify}
 
 
+def reason_question(e: dict, reason: str | None) -> str:
+    days = e["working_days"]
+    text = f"You can take **{e['leave_type']['name']}** for **{e['range']}** ({days:g} working day{'s' if days != 1 else ''}"
+    if e.get("balance_after") is not None:
+        text += f", {e['balance_after']:g} days left after"
+    text += "). "
+    given = (reason or "").strip()
+    if given:
+        return text + (f"LeaveDesk needs a reason of at least {LEAVE_REASON_MIN_LENGTH} characters for your approver, and "
+                       f"\"{given}\" is {len(given)}. Could you add a little more detail?")
+    return text + f"What's the reason for this leave? LeaveDesk needs at least {LEAVE_REASON_MIN_LENGTH} characters, written for your approver."
+
+
 def action_ready(intent: dict, obs: dict) -> bool:
     t = intent["type"]
     if t == "apply_leave":
         e = obs.get("eligibility") or {}
-        return e.get("status") == "eligible"
+        return e.get("status") == "eligible" and reason_ok(intent.get("reason"))
     m = obs.get("matches") or {}
     return len(m.get("matches") or []) == 1
 
@@ -496,12 +571,21 @@ def prepare_action(state: dict, ctx: AgentContext) -> dict:
             fields.append({"label": "Balance after", "value": f"{e['balance_after']:g} days"})
         if intent.get("duration") == "HALF_DAY":
             fields.insert(1, {"label": "Session", "value": "First half" if intent.get("half_day_session") != "SECOND_HALF" else "Second half"})
+        cc = obs.get("cc") or {"emails": [], "names": {}, "unresolved": [], "ambiguous": [], "dropped": []}
+        notes = [f"Couldn't find \"{n}\" in the directory, so they aren't copied" for n in cc["unresolved"]]
+        notes += [f"\"{a['name']}\" matches {', '.join(a['options'])}: add the right person below" for a in cc["ambiguous"]]
+        if cc["dropped"]:
+            notes.append(f"Only {LEAVE_MAX_CC} people can be copied: left out {', '.join(cc['dropped'])}")
+        reason = (intent.get("reason") or "").strip()
         return {
             "id": action_id, "type": "create_leave", "tool": "create_leave_request", "title": "Leave request",
             "args": {"leave_type": lt["code"], "start_date": e["start_date"], "end_date": e["end_date"], "duration": intent.get("duration") or "FULL_DAY",
-                     "half_day_session": intent.get("half_day_session") if intent.get("duration") == "HALF_DAY" else None, "reason": intent.get("reason")},
+                     "half_day_session": intent.get("half_day_session") if intent.get("duration") == "HALF_DAY" else None,
+                     "reason": reason, "cc_emails": cc["emails"]},
             "fields": fields, "options": options, "confirm_label": "Submit leave", "cancel_label": "Cancel",
-            "requires_comment": False, "comment_label": "Reason (optional)", "comment": intent.get("reason") or "",
+            # The reason is LeaveDesk's required field; the card lets the user edit it and the CC list before submitting.
+            "requires_comment": True, "comment_label": f"Reason (at least {LEAVE_REASON_MIN_LENGTH} characters)", "comment": reason,
+            "min_comment": LEAVE_REASON_MIN_LENGTH, "cc": cc["emails"], "cc_names": cc["names"], "cc_notes": notes, "max_cc": LEAVE_MAX_CC,
         }
     r = obs["matches"]["matches"][0]
     label = r["leave_type"]["name"] if r.get("leave_type") else "Work from home"

@@ -58,6 +58,7 @@ def test_may_is_not_a_month_when_it_is_a_verb():
     ("Reject request 12 because of the release", "reject_request"),
     ("Who is on leave next week?", "team_calendar"),
     ("Is my leave still pending approval?", "leave_requests"),
+    ("Is my manager on leave?", "team_calendar"),
 ])
 def test_intents(text, intent):
     assert analyze(text, CTX, {})["type"] == intent
@@ -119,3 +120,21 @@ def test_retrieval_is_country_filtered_and_refuses_off_topic_questions():
     israel = r.search("Can I carry forward my leave?", "IL")
     assert israel and all("IN" not in h.chunk.countries for h in israel)
     assert r.search("What is the stock option vesting schedule?", "IN") == []
+
+
+@pytest.mark.parametrize("reply,intent,leave_type,reason", [
+    # a new request or question is not the answer to "what's the reason?"
+    ("apply sick leave", "apply_leave", "sick", None),
+    ("sick leave", "apply_leave", "sick", None),
+    ("How many casual leaves do I have?", "leave_balance", "casual", None),
+    ("Can I take leave next week instead", "leave_eligibility", None, None),
+    # a statement is, even when it mentions holidays or starts with "can't"
+    ("Holiday in Goa with family for a week", "apply_leave", "casual", "Holiday in Goa with family for a week"),
+    ("Can't come in, fever since last night", "apply_leave", "casual", "Can't come in, fever since last night"),
+])
+def test_reply_to_the_reason_question(reply, intent, leave_type, reason):
+    first = analyze("apply casual leave tomorrow", CTX, {})
+    got = analyze(reply, CTX, {"pending_clarification": {"intent": first, "missing": "reason", "window": None}})
+    assert (got["type"], got["leave_type"], got["reason"]) == (intent, leave_type, reason)
+    if intent == "apply_leave":
+        assert got["start_date"] == "2026-09-30"  # the day being discussed is kept

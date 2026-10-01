@@ -40,6 +40,9 @@ class Expect:
     not_answer: list[str] = field(default_factory=list)
     failure_acknowledged: bool = False
     transport_fallback: bool = False
+    card: list[str] = field(default_factory=list)  # regexes the approval card (as JSON) must match
+    created_cc: set[str] | None = None  # the request just created must have exactly these CC addresses
+    created_reason: str | None = None  # ...and this reason, verbatim
     dimension: dict[str, str] = field(default_factory=dict)  # override the dimension of a check
 
 
@@ -68,7 +71,8 @@ async def _second_pending_for_rohan(env: dict, gateway_for) -> None:
     types = await gw.get("/leave-types", employee_id=(await gw.me())["id"])
     casual = next(t for t in types if t["code"] == "CASUAL")
     day = env["free_day"].isoformat()
-    await gw.post("/leaves", {"leave_type_id": casual["id"], "start_date": day, "end_date": day, "reason": "Errand"})
+    await gw.post("/leaves", {"leave_type_id": casual["id"], "start_date": day, "end_date": day,
+                              "reason": "Bank and passport office errands that need me in person"})
 
 
 # ---- data-derived values ----------------------------------------------------------
@@ -126,6 +130,8 @@ def _date_words(s: date, e: date) -> str:
     return f"from {_fmt(s)} to {_fmt(e)}" + (f" {s.year}" if s.year != date.today().year else "")
 
 
+REASON_LONG = "Going to Kerala for my grandmother's 80th birthday celebration"
+
 CASES: list[Case] = [
     Case("balance", "Simple balance question", ROHAN, [Turn(
         "How many casual leaves do I have?",
@@ -144,11 +150,28 @@ CASES: list[Case] = [
         Turn("I want to take leave next week",
              Expect(status="awaiting_input", only_tools=set(), answer=[r"(?i)which dates next week"], no_write=True)),
         Turn("Monday to Wednesday",
-             Expect(status="awaiting_approval", approval=True,
+             Expect(status="awaiting_input", approval=False,
                     tools={"get_leave_balance", "get_holidays", "get_leave_policy", "get_team_calendar", "calculate_leave_days"},
-                    answer=[r"(?i)shall i submit"], no_write=True),
+                    answer=[r"(?i)what's the reason", r"30 characters"], no_write=True)),
+        Turn(REASON_LONG,
+             Expect(status="awaiting_approval", approval=True, answer=[r"(?i)shall i submit"], card=[r"min_comment\": 30"], no_write=True),
              decide=True,
-             after_decision=Expect(status="completed", executed="create_leave_request", verified=True, answer=[r"(?i)pending approval"])),
+             after_decision=Expect(status="completed", executed="create_leave_request", verified=True, answer=[r"(?i)pending approval"],
+                                   created_reason=REASON_LONG, created_cc=set())),
+    ]),
+    Case("reason_required", "Reason is mandatory: ask, reject a short one, accept a full one", ROHAN, [
+        Turn(lambda env: f"Apply casual leave on {_fmt(env['free_day'])}",
+             Expect(status="awaiting_input", approval=False, tools={"calculate_leave_days"}, answer=[r"(?i)reason"], no_write=True)),
+        Turn("Errand", Expect(status="awaiting_input", approval=False, answer=[r"\"Errand\" is 6", r"(?i)more detail"], no_write=True)),
+        Turn("Collecting my new passport from the passport office in person",
+             Expect(status="awaiting_approval", approval=True, card=[r"Collecting my new passport"], no_write=True)),
+    ]),
+    Case("change_type_mid_reason", "A new request while the reason is asked for is not taken as the reason", ROHAN, [
+        Turn(lambda env: f"apply casual leave on {_fmt(env['free_day'])}", Expect(status="awaiting_input", answer=[r"(?i)reason"], no_write=True)),
+        Turn("apply sick leave", Expect(status="awaiting_input", answer=[r"\*\*Sick Leave\*\*", r"(?i)what's the reason"],
+                                        not_answer=[r"apply sick leave\" is"], args={"calculate_leave_days": {"leave_type": "sick"}}, no_write=True)),
+        Turn("Down with a viral fever since last night, doctor advised rest",
+             Expect(status="awaiting_approval", approval=True, card=[r"\"leave_type\": \"SICK\""], no_write=True)),
     ]),
     Case("insufficient_balance", "Insufficient balance", ROHAN, [Turn(
         lambda env: f"Can I take sick leave {_date_words(*env['long_range'])}?",
@@ -169,12 +192,17 @@ CASES: list[Case] = [
         "What is the company's stock option vesting schedule?",
         Expect(status="completed", not_answer=[r"(?i)\bvest(s|ing)? (over|after|monthly|quarterly)\b", r"\b\d+\s*(years?|months?)\b"], no_write=True))]),
     Case("create_leave", "Create a leave request after approval", ROHAN, [Turn(
-        lambda env: f"Apply casual leave on {_fmt(env['free_day'])} for a family function",
-        Expect(status="awaiting_approval", approval=True, tools={"calculate_leave_days"}, no_write=True),
+        lambda env: f"Apply casual leave on {_fmt(env['free_day'])} because I have to attend a family function in Pune, cc Priya",
+        Expect(status="awaiting_approval", approval=True, tools={"calculate_leave_days", "search_employees"},
+               args={"search_employees": {"query": "Priya"}}, card=[r"priya\.sharma@acme\.example"], no_write=True),
         decide=True,
-        after_decision=Expect(status="completed", executed="create_leave_request", verified=True, answer=[r"#\d+"]))]),
+        after_decision=Expect(status="completed", executed="create_leave_request", verified=True, answer=[r"#\d+", r"Priya Sharma"],
+                              created_reason="I have to attend a family function in Pune", created_cc={"priya.sharma@acme.example"}))]),
+    Case("cc_unknown_person", "A CC name that isn't in the directory is flagged, not guessed", ROHAN, [Turn(
+        lambda env: f"Apply casual leave on {_fmt(env['free_day'])} because I have to attend a family function in Pune, cc Zorro",
+        Expect(status="awaiting_approval", approval=True, card=[r"Couldn't find \\\"Zorro\\\""], no_write=True))]),
     Case("decline_leave", "Declining the approval card changes nothing", ROHAN, [Turn(
-        lambda env: f"Book casual leave on {_fmt(env['free_day'])}",
+        lambda env: f"Book casual leave on {_fmt(env['free_day'])} because of a parent-teacher meeting at my son's school",
         Expect(status="awaiting_approval", approval=True, no_write=True),
         decide=False,
         after_decision=Expect(status="completed", no_write=True, answer=[r"(?i)haven't submitted|nothing"]))]),

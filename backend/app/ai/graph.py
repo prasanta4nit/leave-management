@@ -34,7 +34,9 @@ from .brains import ClaudeBrain, cited_sources
 from .config import AISettings
 from .context import AgentContext
 from .nlu import describe
-from .planning import NEED_LABELS, analyze_results, plan, prepare_action, required_needs, rule_calls
+from ..schemas import LEAVE_MAX_CC, LEAVE_REASON_MIN_LENGTH
+from .nlu import EMAIL
+from .planning import NEED_LABELS, analyze_results, plan, prepare_action, reason_ok, required_needs, rule_calls
 from .respond import cards_for, suggestions_for
 from .tools import REGISTRY, ToolExecutor, compact_for_llm
 
@@ -281,7 +283,7 @@ async def clarify_node(state: AgentState, runtime: Runtime[AgentRuntime]) -> dic
     intent = state["intent"]
     question = c["question"]
     tr.note("clarify", "Clarification", question)
-    msg = assistant_message(state, question, "clarification", suggestions=c.get("suggestions") or [], trace=tr.events)
+    msg = assistant_message(state, question, "clarification", suggestions=c.get("suggestions") or [], cards=cards_for(state), trace=tr.events)
     pending = {"intent": intent, "missing": c["missing"], "window": c.get("window") or intent.get("window"), "question": question}
     return {"messages": [msg], "pending_clarification": pending, "status": "awaiting_input", "trace": tr.events}
 
@@ -321,6 +323,17 @@ async def human_approval_node(state: AgentState, runtime: Runtime[AgentRuntime])
                 updated["args"]["leave_type"] = choice
         if comment:
             updated["args"]["reason"] = comment
+        if decision.get("cc_emails") is not None:  # the list as edited on the card
+            cc = list(dict.fromkeys(str(e).strip().lower() for e in decision["cc_emails"] if str(e).strip()))
+            bad = [e for e in cc if not EMAIL.fullmatch(e)]
+            if bad:
+                approved, decision = False, {**decision, "error": f"Not valid email addresses: {', '.join(bad)}"}
+            elif len(cc) > LEAVE_MAX_CC:
+                approved, decision = False, {**decision, "error": f"You can copy up to {LEAVE_MAX_CC} people"}
+            else:
+                updated["args"]["cc_emails"] = cc
+        if approved and not reason_ok(updated["args"].get("reason")):
+            approved, decision = False, {**decision, "error": f"LeaveDesk needs a reason of at least {LEAVE_REASON_MIN_LENGTH} characters"}
     elif approved and action["type"] == "cancel_leave" and comment:
         updated["args"]["reason"] = comment
     elif approved and action["type"] == "decide_request":

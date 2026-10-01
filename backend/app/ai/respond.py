@@ -123,6 +123,8 @@ def compose(state: dict, ctx: AgentContext) -> str:
     if t == "help":
         return help_text(ctx)
     if t == "unknown":
+        if intent.get("dropped"):
+            return "OK, I've dropped that. Nothing was submitted. What would you like to do next?"
         if obs.get("sources"):
             return policy_text(intent, results, obs)
         searched = any(r["tool"] == "get_leave_policy" for r in results)
@@ -333,7 +335,12 @@ def help_text(ctx: AgentContext) -> str:
     return "\n".join(lines)
 
 
-def eligibility_text(e: dict | None, obs: dict, failures: list[dict], confirm: bool) -> str:
+def cc_label(emails: list[str], names: dict | None = None) -> str:
+    names = names or {}
+    return ", ".join(names.get(e, e) for e in emails)
+
+
+def eligibility_text(e: dict | None, obs: dict, failures: list[dict], confirm: bool, action: dict | None = None) -> str:
     if not e:
         return "I need the dates you'd like to take off."
     if e["status"] == "unverified":
@@ -386,11 +393,18 @@ def eligibility_text(e: dict | None, obs: dict, failures: list[dict], confirm: b
     sources = obs.get("sources") or []
     if sources:
         sentences = re.split(r"(?<=[.!?])\s+", sources[0]["snippet"].strip())
-        rule = next((s for s in sentences if re.search(r"notice|advance|consecutive|at most|at least", s, re.I)), sentences[0])
+        rules = [s for s in sentences if re.search(r"notice|advance|consecutive|at most|at least", s, re.I)]
+        kind = lt.split()[0].lower()  # "sick" in "Sick Leave": prefer the rule about this leave type
+        rule = next((s for s in rules if kind in s.lower()), rules[0] if rules else sentences[0])
         notes.append(f"Policy: {rule} ({citations_text(sources, 1)})")
     if notes:
         parts.append(" ".join(notes))
     if confirm:
+        if action:
+            lines = [f"- Reason: \"{action['args']['reason']}\""]
+            lines.append(f"- CC: {cc_label(action['cc'], action.get('cc_names'))}" if action.get("cc") else "- CC: nobody (you can add people on the card)")
+            lines += [f"- Note: {n}" for n in action.get("cc_notes") or []]
+            parts.append("\n".join(lines))
         article = _a(lt).split(" ", 1)[0]
         parts.append(f"Shall I submit {article} **{lt}** request?")
     return "\n\n".join(parts)
@@ -399,7 +413,7 @@ def eligibility_text(e: dict | None, obs: dict, failures: list[dict], confirm: b
 def confirm_text(state: dict, ctx: AgentContext) -> str:
     action, obs = state["pending_action"], state.get("observations") or {}
     if action["type"] == "create_leave":
-        return eligibility_text(obs.get("eligibility"), obs, obs.get("failures") or [], confirm=True)
+        return eligibility_text(obs.get("eligibility"), obs, obs.get("failures") or [], confirm=True, action=action)
     t = action.get("target") or {}
     if action["type"] == "cancel_leave":
         return (f"I found your **{t['leave_type']}** request #{action['args']['request_id']} for {describe_range(date.fromisoformat(t['start_date']), date.fromisoformat(t['end_date']))} "
@@ -414,6 +428,8 @@ def confirm_text(state: dict, ctx: AgentContext) -> str:
 def result_text(state: dict, ctx: AgentContext) -> str:
     action, res, ver = state["pending_action"], state.get("action_result") or {}, state.get("verification") or {}
     if res.get("declined"):
+        if res.get("error"):
+            return f"I didn't go ahead: {res['error']}. Nothing was changed; ask me again when you're ready."
         return "OK — I haven't submitted anything." if action["type"] == "create_leave" else "OK — I've left it unchanged."
     if not res.get("ok"):
         if ver.get("found"):
@@ -428,7 +444,8 @@ def result_text(state: dict, ctx: AgentContext) -> str:
         else:
             who = (data.get("current_approver") or {}).get("full_name") or ("HR" if data.get("approval_stage") == "HR" else "your manager")
             status = f"and is **pending approval** from {who}"
-        return f"Done — your **{data['leave_type']['name']}** request #{data['id']} for {rng} ({_days(data['total_days'])}) is submitted {status}.{check}"
+        copied = f" {cc_label(data['cc_emails'], action.get('cc_names'))} will be copied on its emails." if data.get("cc_emails") else ""
+        return f"Done — your **{data['leave_type']['name']}** request #{data['id']} for {rng} ({_days(data['total_days'])}) is submitted {status}.{copied}{check}"
     if action["type"] == "cancel_leave":
         return f"Cancelled request #{data['id']} — {_days(data['total_days'])} of {data['leave_type']['name']} are back in your balance.{check}"
     outcome = data["outcome"]

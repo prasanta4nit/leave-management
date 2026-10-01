@@ -4,7 +4,7 @@ import { Activity, ArrowUp, BookOpen, FileText, History, ListTree, MessageSquare
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import AnswerCards from '../components/assistant/AnswerCards';
 import { AgentActivity, AgentTrace } from '../components/assistant/AgentPanel';
-import ApprovalCard, { type ApprovalState } from '../components/assistant/ApprovalCard';
+import ApprovalCard, { type ApprovalState, type Decision } from '../components/assistant/ApprovalCard';
 import Markdown from '../components/assistant/Markdown';
 import PolicyDrawer, { type PolicyTarget } from '../components/assistant/PolicyDrawer';
 import { Avatar, Badge, Button, Card, PageHeader, Tabs } from '../components/ui';
@@ -163,13 +163,13 @@ export default function Assistant() {
     }
   };
 
-  const decide = async (action: PendingAction, approved: boolean, comment: string | null, leaveType: string | null) => {
+  const decide = async (action: PendingAction, { approved, comment, leaveType, cc }: Decision) => {
     if (!conversationId) return;
     setCardStates((s) => ({ ...s, [action.id]: 'submitting' }));
     setRunning(true);
     setPanelTab('activity');
     try {
-      await ai.decide(conversationId, { action_id: action.id, approved, comment, leave_type: leaveType }, onEvent);
+      await ai.decide(conversationId, { action_id: action.id, approved, comment, leave_type: leaveType, cc_emails: cc }, onEvent);
       setCardStates((s) => (s[action.id] === 'submitting' ? { ...s, [action.id]: approved ? 'approved' : 'declined' } : s));
     } catch (e) {
       toast.error(e);
@@ -337,7 +337,7 @@ export default function Assistant() {
                           <Markdown text={m.content} onCite={(n) => m.citations?.[n - 1] && openCitation(m.citations[n - 1])} />
                           {m.cards && <AnswerCards cards={m.cards} />}
                           {m.kind === 'approval_request' && m.action && (
-                            <ApprovalCard action={m.action} state={cardState(m, i)} onDecide={(ok, c, lt) => void decide(m.action!, ok, c, lt)} />
+                            <ApprovalCard action={m.action} state={cardState(m, i)} onDecide={(d) => void decide(m.action!, d)} />
                           )}
                           {!!m.citations?.length && (
                             <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2.5">

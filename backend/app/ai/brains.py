@@ -24,7 +24,7 @@ from . import nlu
 from .config import AISettings, get_ai_settings
 from .context import AgentContext
 from .dates import describe_range, week_start
-from .planning import NEED_TOOLS, TOOL_NEEDS, rule_calls
+from .planning import INTERNAL_NEEDS, NEED_TOOLS, TOOL_NEEDS, rule_calls
 from .respond import citations_text, compose, confirm_text, result_text
 from .tools import compact_for_llm, read_tools
 
@@ -51,7 +51,7 @@ class RuleBrain:
 
 # ---- Claude ---------------------------------------------------------------------
 
-Need = Literal[tuple(NEED_TOOLS)]  # type: ignore[valid-type]
+Need = Literal[tuple(n for n in NEED_TOOLS if n not in INTERNAL_NEEDS)]  # type: ignore[valid-type]
 
 
 class IntentOut(BaseModel):
@@ -67,7 +67,8 @@ class IntentOut(BaseModel):
     request_id: Optional[int] = Field(description="Leave request number, if given")
     employee: Optional[str] = Field(description="Another person's name when asking about someone else; null for the user")
     query: Optional[str] = Field(description="For policy questions: the question in plain words; for lookups: the search text")
-    reason: Optional[str] = Field(description="Reason for the leave or for a rejection, if given")
+    reason: Optional[str] = Field(description="Reason for the leave or for a rejection, copied exactly as the user wrote it, if given")
+    cc: list[str] = Field(description="People or email addresses the user wants copied (CC) on a leave application, as written; empty if none")
     status: Optional[Literal["PENDING", "APPROVED", "REJECTED", "CANCELLED"]] = Field(description="Status filter, if any")
     year: Optional[int] = Field(description="Year asked about, if not implied by dates")
     scope: Optional[Literal["team", "department", "company"]] = Field(description="For team calendar questions")
@@ -95,6 +96,8 @@ Dates: resolve to ISO dates (YYYY-MM-DD) using <today>. Leave planning is in the
 Memory: use <memory>. A reply to an open question completes that earlier request (for example "Monday to Wednesday" after "Which dates next week?" means those days of that week). A follow-up such as "what about the 20th instead?" keeps the previous intent and leave type and replaces the dates.
 
 People: LeaveDesk has already identified the user. Never fill in their own name or ID; set employee only when they ask about someone else.
+
+Leave applications: LeaveDesk requires a written reason. Put the user's reason in reason exactly as they wrote it, and never invent one - the assistant asks when it is missing. Put anyone they want copied ("cc Priya", "keep neha@... in CC") in cc, names or addresses as written.
 
 information_needed: choose only what this request needs. A balance question needs only leave_balance; a holiday question only holidays; checking or applying for dates usually needs leave_balance, holidays, leave_policy, team_calendar and leave_calculation."""
 
@@ -194,6 +197,8 @@ class ClaudeBrain:
 
     async def analyze(self, text: str, ctx: AgentContext, memory: dict) -> dict:
         baseline = nlu.analyze(text, ctx, memory)
+        if baseline.get("answered") == "reason":
+            return baseline  # the answer to "what's the reason?" is stored in the user's own words, not a model's paraphrase
         nxt = week_start(ctx.today) + timedelta(days=7)
         prompt = (
             f"<today>{ctx.today.strftime('%A')} {ctx.today.isoformat()}; next week is {describe_range(nxt, nxt + timedelta(days=6))}</today>\n"
@@ -218,6 +223,7 @@ class ClaudeBrain:
             half_day_session=o.half_day_session, duration="HALF_DAY" if o.half_day_session else "FULL_DAY", request_id=o.request_id,
             employee=o.employee, query=o.query or text, reason=o.reason, status=o.status, year=o.year, scope=o.scope, followup=o.followup,
             needs=list(dict.fromkeys(o.information_needed)), source="claude", clarification=o.clarification_question,
+            cc=[c.strip() for c in o.cc if c.strip()] or baseline.get("cc") or [],
         )
         ws, we = _iso(o.window_start), _iso(o.window_end)
         intent["window"] = {"start": ws, "end": we, "kind": "window", "label": o.window_label} if ws and we else None

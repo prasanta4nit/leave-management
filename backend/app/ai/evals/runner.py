@@ -99,7 +99,28 @@ def evaluate(expect: Expect, out: dict, state: dict, changed: bool, has_faults: 
         add("error_handling", "failure detected and explained", failed and bool(text), "no tool failure recorded")
     if expect.transport_fallback:
         add("error_handling", "MCP → REST fallback", any(t.get("fallback") for t in out["trace"]), "no fallback in trace")
+    card = json.dumps(out["approval"]) if out["approval"] else ""
+    for pattern in expect.card:
+        add("human_approval", "approval card", re.search(pattern, card) is not None, f"/{pattern}/ not in card: {card[:300]!r}")
+    if expect.created_cc is not None or expect.created_reason is not None:
+        res = state.get("action_result") or {}
+        row = _leave_row((res.get("data") or {}).get("id")) if res.get("ok") else None
+        if expect.created_reason is not None:
+            add("tool_arguments", "stored reason (verbatim)", bool(row) and row.reason == expect.created_reason,
+                f"stored {row.reason if row else None!r}")
+        if expect.created_cc is not None:
+            add("tool_arguments", "stored CC", bool(row) and set(row.cc_emails or []) == expect.created_cc, f"stored {row.cc_emails if row else None!r}")
     return checks
+
+
+def _leave_row(leave_id: int | None) -> LeaveRequest | None:
+    if not leave_id:
+        return None
+    db = SessionLocal()
+    try:
+        return db.get(LeaveRequest, leave_id)
+    finally:
+        db.close()
 
 
 async def run_case(case: Case, brain: str) -> dict:

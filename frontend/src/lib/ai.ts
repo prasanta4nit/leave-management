@@ -47,6 +47,11 @@ export interface PendingAction {
   requires_comment: boolean;
   comment_label: string;
   comment: string;
+  min_comment?: number; // leave reason: LeaveDesk's minimum length
+  cc?: string[]; // leave: addresses to copy, editable on the card
+  cc_names?: Record<string, string>;
+  cc_notes?: string[];
+  max_cc?: number;
   status?: string;
 }
 
@@ -199,7 +204,7 @@ export const ai = {
     stream('/v1/ai/chat', { message, conversation_id: conversationId }, onEvent, signal),
   decide: (
     conversationId: string,
-    body: { action_id: string; approved: boolean; comment?: string | null; leave_type?: string | null },
+    body: { action_id: string; approved: boolean; comment?: string | null; leave_type?: string | null; cc_emails?: string[] | null },
     onEvent: (e: StreamEvent) => void,
   ) => stream(`/v1/ai/chat/${conversationId}/approval`, body, onEvent),
 };

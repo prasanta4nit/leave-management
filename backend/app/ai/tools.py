@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 
 import jsonschema
 
+from ..schemas import LEAVE_MAX_CC, LEAVE_REASON_MIN_LENGTH
 from .config import get_ai_settings
 from .gateway import GatewayError, LeaveDeskGateway
 
@@ -365,6 +366,8 @@ def _policy_summary(d: dict, a: dict) -> str:
 def _request_compact(r: dict) -> dict:
     out = {"id": r["id"], "kind": r.get("kind", "LEAVE"), "employee": r["employee"]["full_name"], "start": str(r["start_date"]), "end": str(r["end_date"]),
            "days": r["total_days"], "status": r["status"], "reason": r.get("reason")}
+    if r.get("cc_emails"):
+        out["cc"] = r["cc_emails"]
     if r.get("leave_type"):
         out["leave_type"] = r["leave_type"]["name"]
         out["leave_type_code"] = r["leave_type"]["code"]
@@ -486,8 +489,9 @@ async def _get_request(env: ToolEnv, a: dict) -> dict:
 
 async def _create(env: ToolEnv, a: dict) -> dict:
     lt = await resolve_leave_type(env, a["leave_type"])
+    # LeaveDesk validates the reason (minimum length) and the CC list (company addresses only).
     body = {"leave_type_id": lt["id"], "start_date": a["start_date"], "end_date": a["end_date"], "duration_type": a.get("duration") or "FULL_DAY",
-            "reason": a.get("reason") or None}
+            "reason": a["reason"], "cc_emails": a.get("cc_emails") or []}
     if body["duration_type"] == "HALF_DAY":
         body["half_day_session"] = a.get("half_day_session") or "FIRST_HALF"
     return await _call(env.gateway.post("/leaves", body))
@@ -610,8 +614,12 @@ SPECS: list[ToolSpec] = [
         "Submit a leave request for the signed-in user. Requires human approval first.",
         {"leave_type": _req("string", _LEAVE_TYPE_DESC), "start_date": _req("string", "ISO date (YYYY-MM-DD)"), "end_date": _req("string", "ISO date (YYYY-MM-DD)"),
          "duration": _opt("string", "FULL_DAY or HALF_DAY", ["FULL_DAY", "HALF_DAY"]),
-         "half_day_session": _opt("string", "FIRST_HALF or SECOND_HALF", ["FIRST_HALF", "SECOND_HALF"]), "reason": _opt("string", "Reason")},
-        _create, lambda d, a: f"Created request #{d['id']} · {d['status']}", _request_compact, write=True,
+         "half_day_session": _opt("string", "FIRST_HALF or SECOND_HALF", ["FIRST_HALF", "SECOND_HALF"]),
+         "reason": _req("string", f"Why the leave is needed, in the employee's words: at least {LEAVE_REASON_MIN_LENGTH} characters"),
+         "cc_emails": {"anyOf": [{"type": "array", "items": {"type": "string", "format": "email"}}, {"type": "null"}],
+                       "description": f"Company email addresses to copy on the request, its decision and any cancellation (up to {LEAVE_MAX_CC})"}},
+        _create, lambda d, a: f"Created request #{d['id']} · {d['status']}" + (f" · CC {len(d['cc_emails'])}" if d.get("cc_emails") else ""),
+        _request_compact, write=True,
     ),
     ToolSpec(
         "cancel_leave_request", "leave.cancel_request", "Cancel leave request",

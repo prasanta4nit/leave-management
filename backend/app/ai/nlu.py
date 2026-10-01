@@ -40,7 +40,9 @@ PATTERNS: list[tuple[str, str, int]] = [
     ("approve_request", r"^\s*(please\s+|can you\s+|could you\s+)?approve\b|\bapprove\s+(the|this|that|his|her|their)\s+(leave|request|wfh)\b|\bapprove\s+(leave\s+|request\s+)?#?\d+", _I),
     ("approve_request", r"\bapprove\s+[A-Z][a-z]+(?:'s|’s)?\b", 0),
     ("cancel_leave", r"\b(cancel|withdraw|revoke|retract|take back)\b", _I),
-    ("leave_requests", r"\b(is|are|was|has|have)\s+my\b[^.?!]*\b(leave|request)s?\b|\bstatus of my\b", _I),
+    # "Is my (sick) leave approved?" - but "Is my manager on leave?" asks about someone else.
+    ("team_calendar", r"\b(is|are)\s+(?:my\s+)?(?:manager|boss|lead|colleague|teammates?|team|[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(?:on leave|off|away|out|working from home)\b", _I),
+    ("leave_requests", r"\b(is|are|was|has|have)\s+my\s+(?:\w+\s+)?(leave|request|application)s?\b|\bstatus of my\b", _I),
     ("pending_approvals", r"\b(pending|awaiting|waiting)\b[^.?!]*\b(approval|approve|decision|for me)\b|\bto approve\b|\bapprovals?\b|\bneeds? my (approval|decision)\b", _I),
     ("leave_report", r"\b(report|utili[sz]ation)\b", _I),
     ("org_overview", r"\b(organi[sz]ation|company[- ]wide|org[- ]wide|headcount|whole company|entire company|across the company)\b", _I),
@@ -58,6 +60,12 @@ PATTERNS: list[tuple[str, str, int]] = [
     ("profile", r"\bmy (profile|manager|department|details|designation)\b|\bwho is my manager\b|\bwho do i report to\b", _I),
     ("employee_lookup", r"\b(who is|look up|lookup|find|search for|contact details|email of|phone number of)\b", _I),
 ]
+# How a new request or question starts (used to tell it apart from the answer to an open question).
+NEW_REQUEST = re.compile(
+    r"^\s*(please\s+)?(?:apply|book|submit|file|raise|cancel|withdraw|approve|reject|decline|show|list|check|give|tell|find|search|"
+    r"what|how|who|when|where|which|why|(?:can|could|may|should)\s+(?:i|you|we)|is\s+(?:it|there|my)|are\s+there|do\s+i|does)\b",
+    re.I,
+)
 FOLLOWUP = re.compile(r"^\s*(and\s+)?(what|how)\s+about\b|\binstead\b|^\s*(and|also)\b|\bsame (for|with)\b|\bwhat if\b|^\s*(then|ok(ay)?,?)\s", re.I)
 _NAME_STOP = {
     "I", "My", "Me", "Can", "Could", "What", "When", "Who", "How", "Is", "Are", "Please", "Show", "Approve", "Reject", "Cancel",
@@ -101,8 +109,46 @@ def request_id_of(text: str) -> int | None:
     return int(next(g for g in m.groups() if g)) if m else None
 
 
+EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_CC_CLAUSES = (
+    # "cc Priya and Neha", "cc: priya@acme.example", "loop in Vikram"
+    # (a "." counts as a sentence end only when a space or the end follows, so emails stay whole)
+    re.compile(r",?\s*\b(?:please\s+)?(?:cc|c\.c\.|loop in)\b[:\s]+(?P<who>(?:[^.?!]|\.(?=\S))+?)(?=\s+(?:on|in)\s+(?:this|it|the\s+request|cc)\b|[.?!](?:\s|$)|\?|!|$)", re.I),
+    # "keep Priya in CC", "add neha@acme.example in cc", "copy Vikram on it"
+    re.compile(r",?\s*\b(?:and\s+)?(?:please\s+)?(?:keep|put|add|include|copy)\s+(?P<who>(?:[^.?!]|\.(?=\S))+?)\s+(?:in|on)\s+(?:the\s+)?(?:cc|copy|loop|it|this)\b", re.I),
+    re.compile(r",?\s*\b(?:and\s+)?copy\s+(?P<who>[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}(?:\s*(?:,|and)\s*[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,})*)", re.I),
+)
+_NOT_A_NAME = {"me", "myself", "him", "her", "them", "everyone", "everybody", "all", "please", "also", "too"}
+
+
+def cc_of(text: str, ctx: AgentContext | None = None) -> tuple[list[str], str]:
+    """People to copy on a leave application, and the text with those clauses removed (so they
+    don't end up in the reason). Items are email addresses or names; names are looked up later."""
+    items: list[str] = []
+    rest = text
+    for pattern in _CC_CLAUSES:
+        for m in list(pattern.finditer(rest)):
+            for part in re.split(r"\s*(?:,|;|&|\band\b)\s*", m.group("who"), flags=re.I):
+                part = part.strip(" '\"")
+                emails = EMAIL.findall(part)
+                if emails:
+                    items += [e.lower() for e in emails]
+                    continue
+                words = [w for w in re.findall(r"[A-Za-z][A-Za-z'.-]*", part) if w.lower() not in _NOT_A_NAME]
+                if re.fullmatch(r"(?i)my\s+(manager|boss|lead)", part) and ctx and ctx.manager_name:
+                    items.append(ctx.manager_name)
+                elif words and len(words) <= 3 and words[0].lower() != "my":
+                    items.append(" ".join(words))
+        rest = pattern.sub("", rest)
+    seen: list[str] = []
+    for i in items:
+        if i.lower() not in [s.lower() for s in seen]:
+            seen.append(i)
+    return seen, rest.strip()
+
+
 def reason_of(text: str) -> str | None:
-    m = re.search(r"\b(?:because|since|due to|reason(?:\s+is)?[:\s]+|as i (?:have|need|am|will))\s*(.+?)\s*[.?!]*$", text, re.I)
+    m = re.search(r"\b(?:because(?: of)?|since|due to|reason(?:\s+is)?[:\s]+|as i (?:have|need|am|will))\s*(.+?)\s*[.?!]*$", text, re.I)
     if m:
         return m.group(1).strip()[:300] or None
     m = re.search(r"\bfor (?:my |a |an |the )?((?:sister'?s?|brother'?s?|friend'?s?|family|cousin'?s?)?\s*(?:wedding|trip|vacation|holiday|surgery|appointment|exam|move|moving|function|festival|event)\b.*?)\s*[.?!]*$", text, re.I)
@@ -130,7 +176,7 @@ def _empty_intent(text: str) -> dict:
     return {
         "type": "unknown", "leave_type": None, "start_date": None, "end_date": None, "window": None, "duration": "FULL_DAY",
         "half_day_session": None, "request_id": None, "employee": None, "query": text.strip(), "reason": None, "status": None,
-        "year": None, "scope": None, "followup": False, "needs": [], "clarification": None, "source": "rules",
+        "year": None, "scope": None, "followup": False, "needs": [], "clarification": None, "source": "rules", "cc": [],
     }
 
 
@@ -161,12 +207,34 @@ def analyze(text: str, ctx: AgentContext, memory: dict) -> dict:
     if employee and employee.split()[0].lower() == ctx.first_name.lower():
         employee = None
 
+    cc, without_cc = cc_of(text, ctx)
+
     # ---- answering a clarification question ---------------------------------
-    if pending and (detected is None or detected == pending["intent"]["type"] or spec.concrete or request_id):
+    missing = (pending or {}).get("missing")
+    if pending and re.match(r"\s*(never ?mind|forget it|forget about it|cancel that|stop)\b", text, re.I):
+        dropped = _empty_intent(text)
+        dropped["dropped"] = True  # backing out of the open question
+        return dropped
+    # A reason is a statement, often mentioning holidays or trips ("Holiday in Goa with family"), so
+    # intent keywords alone can't tell it apart. A new request or question starts like one
+    # ("apply sick leave", "can I ...", "what ...") or ends with "?"; a bare leave type ("sick leave")
+    # changes the type of the request being discussed.
+    new_request = bool(NEW_REQUEST.match(text) or re.search(r"\?\s*$", text))
+    type_only = bool(leave_type) and len(re.findall(r"[A-Za-z]+", text)) <= 3 and not new_request
+    answers_reason = missing == "reason" and not new_request and not type_only
+    if pending and missing == "reason" and type_only:
+        merged = {**pending["intent"], "leave_type": leave_type, "clarification": None, "followup": True}
+        return merged  # re-checked for the new type; the reason is asked for again
+    if pending and (answers_reason or (missing != "reason" and (
+            detected is None or detected == pending["intent"]["type"] or spec.concrete or request_id))):
         merged = dict(pending["intent"])
         merged["clarification"] = None
         merged["followup"] = True
-        missing = pending.get("missing")
+        merged["cc"] = list(dict.fromkeys([*(merged.get("cc") or []), *cc]))
+        if missing == "reason":
+            merged["reason"] = without_cc[:1000] or merged.get("reason")  # the user's own words, verbatim
+            merged["answered"] = "reason"
+            return merged
         if missing == "dates" and (spec.concrete or spec.kind == "window"):
             _apply_dates(merged, spec)
         elif missing == "choice":
@@ -176,14 +244,12 @@ def analyze(text: str, ctx: AgentContext, memory: dict) -> dict:
             merged["employee"] = employee or merged.get("employee")
             if not (request_id or spec.concrete or employee):
                 merged["query"] = text.strip()
-        elif missing == "reason":
-            merged["reason"] = text.strip()[:300]
         elif missing == "employee":
             merged["employee"] = employee or text.strip()
         merged["leave_type"] = leave_type or merged.get("leave_type")
         if duration == "HALF_DAY":
             merged["duration"], merged["half_day_session"] = duration, session
-        merged["reason"] = merged.get("reason") or reason_of(text)
+        merged["reason"] = merged.get("reason") or reason_of(without_cc)
         return merged
 
     # ---- follow-up to the previous turn -----------------------------------
@@ -207,7 +273,8 @@ def analyze(text: str, ctx: AgentContext, memory: dict) -> dict:
     intent["request_id"] = request_id
     if employee:
         intent["employee"] = employee
-    intent["reason"] = reason_of(text)
+    intent["reason"] = reason_of(without_cc)
+    intent["cc"] = cc
     intent["status"] = status_of(text)
     if spec.kind == "window" and spec.label and spec.label.isdigit():
         intent["year"] = int(spec.label)
@@ -226,6 +293,14 @@ def analyze(text: str, ctx: AgentContext, memory: dict) -> dict:
         intent["employee"] = re.sub(r"^.*\b(who is|look up|lookup|find|search for)\s+", "", text, flags=re.I).strip(" ?.")
     if t == "team_calendar" and ctx.is_hr and re.search(r"\btoday\b", text, re.I) and not intent["scope"]:
         intent["scope"] = "company"
+    # "apply sick leave" while a leave request is still being discussed: same dates, new details.
+    prev = (pending or {}).get("intent") or {}
+    if (intent["type"] in DATE_INTENTS and prev.get("type") in DATE_INTENTS and prev.get("start_date")
+            and not intent["start_date"] and not intent["window"]):
+        intent["start_date"], intent["end_date"] = prev["start_date"], prev["end_date"]
+        intent["duration"], intent["half_day_session"] = prev.get("duration", "FULL_DAY"), prev.get("half_day_session")
+        intent["cc"] = intent["cc"] or prev.get("cc") or []
+        intent["followup"] = True
     return intent
 
 

@@ -127,7 +127,7 @@ class AgentService:
                 yield ev
 
     async def decide(self, ctx: AgentContext, credential: dict[str, str], conversation_id: str, action_id: str, approved: bool,
-                     comment: str | None = None, leave_type: str | None = None) -> AsyncIterator[dict]:
+                     comment: str | None = None, leave_type: str | None = None, cc_emails: list[str] | None = None) -> AsyncIterator[dict]:
         self._check_owner(ctx, conversation_id)
         async with _locks[thread_id(ctx, conversation_id)], checkpointer() as saver:
             graph = _BUILDER.compile(checkpointer=saver)
@@ -137,7 +137,8 @@ class AgentService:
                 raise ConversationNotFound("There is no pending action with that id (it may already have been handled)")
             runtime = _runtime(ctx, credential, conversation_id, self.faults, self.brain_kind)
             label = pending["confirm_label"] if approved else pending["cancel_label"]
-            cmd = Command(resume={"approved": approved, "action_id": action_id, "comment": comment, "leave_type": leave_type, "via": "button"},
+            cmd = Command(resume={"approved": approved, "action_id": action_id, "comment": comment, "leave_type": leave_type,
+                                  "cc_emails": cc_emails, "via": "button"},
                           update={"messages": [{**_user_message(label), "kind": "decision"}]})
             async for ev in self._run(graph, cmd, config, runtime, ctx, conversation_id, "approval"):
                 yield ev

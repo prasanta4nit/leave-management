@@ -9,7 +9,7 @@ from app.ai.evals.runner import run
 from app.ai.mcp_server import build_server
 from app.ai.tools import SPECS, ToolExecutor
 
-from .conftest import EMPLOYEE, HR, MANAGER, OTHER
+from .conftest import EMPLOYEE, HR, MANAGER, OTHER, REASON
 
 
 def chat(client, message, headers, conversation_id=None):
@@ -47,7 +47,10 @@ def test_leave_request_waits_for_approval_then_executes_and_verifies(client):
     assert d["status"] == "awaiting_input" and not tools_of(d)
     conv = d["conversation_id"]
     d = chat(client, "Monday to Wednesday", EMPLOYEE, conv)
+    assert d["status"] == "awaiting_input" and "reason" in d["messages"][-1]["content"]  # LeaveDesk requires one
+    d = chat(client, REASON, EMPLOYEE, conv)
     assert d["status"] == "awaiting_approval" and d["approval"]["type"] == "create_leave"
+    assert d["approval"]["args"]["reason"] == REASON and d["approval"]["min_comment"] == 30
     before = len(client.get("/api/leaves/my", headers=EMPLOYEE).json())
 
     # The conversation shows the pending card; a stranger cannot see or approve it.
@@ -70,10 +73,16 @@ def test_leave_request_waits_for_approval_then_executes_and_verifies(client):
     assert len(client.get("/api/leaves/my", headers=EMPLOYEE).json()) == before + 1
 
 
+def next_week_card(client, headers=EMPLOYEE, reason=REASON):
+    d = chat(client, "I want to take leave next week", headers)
+    d = chat(client, "Monday to Tuesday", headers, d["conversation_id"])
+    d = chat(client, reason, headers, d["conversation_id"])
+    assert d["status"] == "awaiting_approval", d["messages"][-1]["content"]
+    return d
+
+
 def test_moving_on_drops_the_pending_action(client):
-    d = chat(client, "I want to take leave next week", EMPLOYEE)
-    d = chat(client, "Monday to Tuesday", EMPLOYEE, d["conversation_id"])
-    assert d["status"] == "awaiting_approval"
+    d = next_week_card(client)
     conv = d["conversation_id"]
     # Asking something else drops the pending action instead of executing it.
     before = len(client.get("/api/leaves/my", headers=EMPLOYEE).json())
@@ -84,11 +93,45 @@ def test_moving_on_drops_the_pending_action(client):
 
 
 def test_yes_in_chat_approves_the_pending_card(client):
-    d = chat(client, "I want to take leave next week", EMPLOYEE)
-    d = chat(client, "Monday to Tuesday", EMPLOYEE, d["conversation_id"])
-    assert d["status"] == "awaiting_approval"
+    d = next_week_card(client)
     d = chat(client, "yes", EMPLOYEE, d["conversation_id"])
     assert d["status"] == "completed" and "submitted" in d["messages"][-1]["content"]
+
+
+def test_card_edits_to_reason_and_cc_are_validated_and_stored(client):
+    d = next_week_card(client)
+    conv, card = d["conversation_id"], d["approval"]
+    # A reason edited below LeaveDesk's minimum is refused before anything is written.
+    before = len(client.get("/api/leaves/my", headers=EMPLOYEE).json())
+    r = client.post(f"/api/v1/ai/chat/{conv}/approval", json={"action_id": card["id"], "approved": True, "comment": "Too short"}, headers=EMPLOYEE).json()
+    assert "at least 30 characters" in r["messages"][-1]["content"]
+    assert len(client.get("/api/leaves/my", headers=EMPLOYEE).json()) == before
+
+    d = next_week_card(client)
+    conv, card = d["conversation_id"], d["approval"]
+    reason = "Moving house across the city, need two days to pack and move"
+    r = client.post(f"/api/v1/ai/chat/{conv}/approval", headers=EMPLOYEE, json={
+        "action_id": card["id"], "approved": True, "comment": reason, "cc_emails": ["Priya.Sharma@acme.example", "priya.sharma@acme.example"]}).json()
+    assert r["status"] == "completed", r["messages"][-1]["content"]
+    leave_id = int(r["messages"][-1]["content"].split("#")[1].split()[0])
+    stored = client.get(f"/api/leaves/{leave_id}", headers=EMPLOYEE).json()
+    assert stored["reason"] == reason and stored["cc_emails"] == ["priya.sharma@acme.example"]
+
+
+def test_outside_cc_address_is_refused_by_leavedesk(client):
+    d = next_week_card(client)
+    r = client.post(f"/api/v1/ai/chat/{d['conversation_id']}/approval", headers=EMPLOYEE, json={
+        "action_id": d["approval"]["id"], "approved": True, "cc_emails": ["someone@gmail.com"]}).json()
+    assert "company addresses" in r["messages"][-1]["content"] and "Nothing was changed" in r["messages"][-1]["content"]
+
+
+def test_cc_names_are_resolved_through_the_directory(client):
+    d = chat(client, "I want to take leave next week", EMPLOYEE)
+    d = chat(client, "Monday to Tuesday", EMPLOYEE, d["conversation_id"])
+    d = chat(client, f"{REASON}, cc Priya and my manager", EMPLOYEE, d["conversation_id"])
+    assert d["status"] == "awaiting_approval"
+    assert set(d["approval"]["cc"]) == {"priya.sharma@acme.example", "vikram.singh@acme.example"}
+    assert d["approval"]["args"]["reason"] == REASON  # the CC clause is not part of the reason
 
 
 def test_sse_stream(client):
@@ -193,7 +236,7 @@ class _FakeMessages:
         return _Resp([], parsed=IntentOut(
             intent="leave_eligibility", leave_type=None, start_date=DAY, end_date=DAY, dates_vague=False, window_start=None, window_end=None,
             window_label=None, half_day_session=None, request_id=None, employee=None, query=None, reason=None, status=None, year=None,
-            scope=None, followup=False, information_needed=["leave_types", "leave_calculation"], clarification_question=None))
+            scope=None, followup=False, information_needed=["leave_types", "leave_calculation"], clarification_question=None, cc=[]))
 
     async def create(self, **kw):
         self.calls.append(("create", kw))
