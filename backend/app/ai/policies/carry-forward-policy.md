@@ -28,7 +28,7 @@ Carry forward is calculated automatically on 1 January from the previous year's 
 ### 4.1 India — Annual Leave
 <!-- countries: IN -->
 
-Unused Annual Leave carries forward up to a maximum of 10 days into the next year. Days above 10 lapse on 31 December.
+Annual Leave (Paid Leave) cannot be carried forward. Unused Annual Leave lapses at the end of the leave year (31 December).
 
 ### 4.2 India — Casual Leave
 <!-- countries: IN -->

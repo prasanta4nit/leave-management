@@ -19,7 +19,7 @@ Casual Leave covers short, unplanned personal needs such as errands, family matt
 
 ### 2.1 Annual quota
 
-Employees receive 8 days of Casual Leave per leave year, credited on 1 January. Employees who join during the year receive a pro-rated quota for the remaining months.
+Employees receive 9 days of Casual Leave per leave year, credited on 1 January. Employees who join during the year receive a pro-rated quota for the remaining months.
 
 ### 2.2 Carry forward
 

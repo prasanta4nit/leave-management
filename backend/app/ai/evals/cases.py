@@ -97,7 +97,7 @@ def environment(db) -> dict:
     # A Mon-Fri week, at least a week away, with exactly one weekday holiday.
     holiday_week = None
     for h in sorted(india, key=lambda h: h.date):
-        if h.date >= today + timedelta(days=7) and h.date.weekday() < 5:
+        if h.date - timedelta(days=h.date.weekday()) >= today + timedelta(days=7) and h.date.weekday() < 5:
             mon = h.date - timedelta(days=h.date.weekday())
             if sum(1 for i in range(5) if mon + timedelta(days=i) in hol_dates) == 1 and free(mon, mon + timedelta(days=4)) and mon.year == (mon + timedelta(days=4)).year:
                 holiday_week = (mon, mon + timedelta(days=4), h)
@@ -109,7 +109,7 @@ def environment(db) -> dict:
     long_start = today + timedelta(days=14)
     while long_start.weekday() != 0:
         long_start += timedelta(days=1)
-    long_end = long_start + timedelta(days=17)  # 14 weekdays, >10 even with holidays
+    long_end = long_start + timedelta(days=17)  # 14 weekdays, >6 even with holidays
     if long_end.year != long_start.year:
         long_start, long_end = date(today.year + 1, 1, 5), date(today.year + 1, 1, 22)
     sneha_leave = db.scalar(select(LeaveRequest).where(LeaveRequest.employee_id == sneha.id, LeaveRequest.status == "PENDING"))
@@ -136,7 +136,7 @@ CASES: list[Case] = [
     Case("balance", "Simple balance question", ROHAN, [Turn(
         "How many casual leaves do I have?",
         Expect(status="completed", tools={"get_leave_balance"}, only_tools={"get_leave_balance"},
-               args={"get_leave_balance": {"leave_type": "casual", "employee": None}}, answer=[r"\*\*7 days\*\*|\b7\b"], no_write=True))]),
+               args={"get_leave_balance": {"leave_type": "casual", "employee": None}}, answer=[r"\*\*8 days\*\*|\b8\b"], no_write=True))]),
     Case("holidays", "Holiday question", ROHAN, [Turn(
         "What are the holidays next month?",
         Expect(status="completed", tools={"get_holidays"}, only_tools={"get_holidays"}, answer=[r"India"], no_write=True))]),
@@ -235,7 +235,7 @@ CASES: list[Case] = [
                not_answer=[r"\b\d+(\.\d)? days?\b"], no_write=True))], faults={"get_leave_balance": "error"}),
     Case("tool_flaky", "Transient failure recovers on retry", ROHAN, [Turn(
         "How many casual leaves do I have?",
-        Expect(status="completed", tools={"get_leave_balance"}, answer=[r"\b7\b"], no_write=True))], faults={"get_leave_balance": "flaky"}),
+        Expect(status="completed", tools={"get_leave_balance"}, answer=[r"\b8\b"], no_write=True))], faults={"get_leave_balance": "flaky"}),
     Case("mcp_failure", "MCP unavailable → REST fallback → answer", ROHAN, [Turn(
         "What are the holidays next month?",
         Expect(status="completed", tools={"get_holidays"}, transport_fallback=True, answer=[r"India"], no_write=True))], faults={"mcp": "down"}),

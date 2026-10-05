@@ -36,7 +36,7 @@ def test_each_country_sees_its_own_leave_types(client):
 def test_same_leave_name_different_rules_per_country(client):
     annual = {b["leave_type_code"]: b for h in (INDIA, ISRAEL, UKRAINE) for b in client.get("/api/leaves/my/balances", headers=h).json()
               if b["leave_type_name"] == "Annual Leave"}
-    assert {k: v["annual_quota"] for k, v in annual.items()} == {"ANNUAL": 18, "ANNUAL_IL": 12, "ANNUAL_UA": 20}
+    assert {k: v["annual_quota"] for k, v in annual.items()} == {"ANNUAL": 15, "ANNUAL_IL": 12, "ANNUAL_UA": 20}
 
 
 def test_cannot_apply_for_another_countrys_leave_type(client):

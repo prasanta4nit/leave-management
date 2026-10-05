@@ -30,7 +30,7 @@ A medical certificate may be requested for sick leave of more than 2 consecutive
 ### 3.1 India
 <!-- countries: IN -->
 
-Employees in India receive 10 days of Sick Leave per year, credited on 1 January. Sick Leave can be taken as full or half days. It does not carry forward.
+Employees in India receive 6 days of Sick Leave per year, credited on 1 January. Sick Leave can be taken as full or half days. It does not carry forward.
 
 ### 3.2 Israel
 <!-- countries: IL -->

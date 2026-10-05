@@ -167,10 +167,10 @@ def test_monthly_accrual_and_proration():
         casual = db.query(LeaveType).filter_by(code="CASUAL").one()
         emp = db.query(Employee).filter_by(employee_code="EMP022").one()  # joined 2025-07-07
         bal = balances.ensure_balance(db, emp, annual, 2025, today=date(2026, 3, 15))
-        assert float(bal.accrued) == 9.0  # Jul..Dec 2025 at 1.5/month
+        assert float(bal.accrued) == 7.5  # Jul..Dec 2025 at 1.25/month
         emp2 = db.query(Employee).filter_by(employee_code="EMP021").one()  # joined June of seed year
         alloc = balances.initial_allocation(casual, emp2, emp2.joining_date.year)
-        assert float(alloc) == 4.5  # 8 * 7/12 rounded to 0.5
+        assert float(alloc) == 5.5  # 9 * 7/12 rounded to 0.5
         db.rollback()
     finally:
         db.close()
@@ -182,7 +182,9 @@ def test_carry_forward_capped():
         annual = db.query(LeaveType).filter_by(code="ANNUAL").one()
         emp = db.query(Employee).filter_by(employee_code="EMP019").one()
         prev = balances.ensure_balance(db, emp, annual, 2020, today=date(2021, 1, 5))
-        assert float(prev.accrued) == 18.0
+        assert float(prev.accrued) == 15.0
+        assert float(balances.compute_carry_forward(db, emp, annual, 2021)) == 0.0  # India: unused leave lapses
+        annual.carry_forward_enabled, annual.max_carry_forward = True, 10
         assert float(balances.compute_carry_forward(db, emp, annual, 2021)) == 10.0
         db.rollback()
     finally:

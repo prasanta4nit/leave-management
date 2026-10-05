@@ -37,7 +37,7 @@ Apply for leave in LeaveDesk before the leave starts. Choose the leave type, the
 
 ### 3.2 Notice period
 
-Planned leave (annual leave) must be applied for at least 3 days in advance. Casual and sick leave do not need advance notice. HR can apply leave on behalf of an employee and is not bound by the notice period.
+Planned leave (annual leave) must be applied for in advance: at least 3 days in Israel and Ukraine, and in India from 7 days to 6 weeks depending on the length of the leave (see the India HR Policy). Casual and sick leave do not need advance notice. HR can apply leave on behalf of an employee and is not bound by the notice period.
 
 ### 3.3 Consecutive days and calendar years
 

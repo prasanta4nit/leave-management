@@ -85,13 +85,13 @@ EMPLOYEES = [
 # country_codes=None means the type applies in every country.
 LEAVE_TYPES = [
     # ---- India
-    dict(code="ANNUAL", name="Annual Leave", color="#6366f1", annual_quota=18, accrual_frequency="MONTHLY",
-         carry_forward_enabled=True, max_carry_forward=10, allow_half_day=True, min_notice_days=3, sort_order=1,
-         country_codes=["IN"], description="Planned vacation. Accrues 1.5 days per month; up to 10 days carry forward."),
-    dict(code="CASUAL", name="Casual Leave", color="#f59e0b", annual_quota=8, accrual_frequency="YEARLY",
+    dict(code="ANNUAL", name="Annual Leave", color="#6366f1", annual_quota=15, accrual_frequency="MONTHLY",
+         allow_half_day=True, min_notice_days=7, sort_order=1,
+         country_codes=["IN"], description="Paid Leave (PL) for planned vacation. Accrues 1.25 days per month; does not carry forward."),
+    dict(code="CASUAL", name="Casual Leave", color="#f59e0b", annual_quota=9, accrual_frequency="YEARLY",
          allow_half_day=True, max_consecutive_days=3, sort_order=2, country_codes=["IN"],
          description="Short personal errands. Max 3 consecutive days."),
-    dict(code="SICK", name="Sick Leave", color="#ef4444", annual_quota=10, accrual_frequency="YEARLY",
+    dict(code="SICK", name="Sick Leave", color="#ef4444", annual_quota=6, accrual_frequency="YEARLY",
          allow_half_day=True, allow_backdated=True, sort_order=3, country_codes=["IN"],
          description="Illness or medical appointments. Can be applied retrospectively."),
     # ---- Israel
