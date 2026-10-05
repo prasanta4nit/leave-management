@@ -8,6 +8,7 @@ import {
   CalendarHeart,
   CheckSquare,
   ClipboardList,
+  Info,
   LayoutDashboard,
   Laptop,
   Network,
@@ -100,7 +101,11 @@ export default function Layout() {
         : [],
     },
   ];
-  const pages: NavPage[] = sections.flatMap((s) => s.items.map((i) => ({ ...i, section: s.title ?? undefined })));
+  const pages: NavPage[] = [
+    ...sections.flatMap((s) => s.items.map((i) => ({ ...i, section: s.title ?? undefined }))),
+    // Not in the sidebar; reachable from the account menu and search.
+    { to: '/about', label: 'About Employee Desk', icon: <Info className="h-[18px] w-[18px]" /> },
+  ];
 
   // On desktop the rail can collapse to icons; the mobile drawer is always full width.
   const rail = collapsed && !mobileOpen;

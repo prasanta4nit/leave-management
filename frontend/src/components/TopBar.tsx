@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { Bell, CheckCircle2, ChevronDown, CircleUser, ClipboardList, LogOut, Menu, Plus, Search, XCircle } from 'lucide-react';
+import { Bell, CheckCircle2, ChevronDown, CircleUser, ClipboardList, Info, LogOut, Menu, Plus, Search, XCircle } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, qs } from '../lib/api';
@@ -327,6 +327,7 @@ function UserMenu() {
           <div className="my-1 border-t border-slate-100" />
           <MenuItem icon={<CircleUser className="h-4 w-4" />} onClick={() => go('/profile')}>My profile</MenuItem>
           <MenuItem icon={<ClipboardList className="h-4 w-4" />} onClick={() => go('/leaves')}>My leave</MenuItem>
+          <MenuItem icon={<Info className="h-4 w-4" />} onClick={() => go('/about')}>About Employee Desk</MenuItem>
           <div className="my-1 border-t border-slate-100" />
           <MenuItem icon={<LogOut className="h-4 w-4" />} onClick={logout}>Sign out</MenuItem>
         </div>

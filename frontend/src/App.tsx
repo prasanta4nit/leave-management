@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import Layout from './components/Layout';
 import { Spinner } from './components/ui';
 import { useAuth } from './lib/auth';
+import About from './pages/About';
 import Approvals from './pages/Approvals';
 import Assistant from './pages/Assistant';
 import CalendarPage from './pages/Calendar';
@@ -47,6 +48,7 @@ export default function App() {
         <Route path="org-chart" element={<OrgChart />} />
         <Route path="employees/:id" element={<EmployeeProfile />} />
         <Route path="profile" element={<MyProfile />} />
+        <Route path="about" element={<About />} />
         <Route path="reports" element={<Guard when={approver}><Reports /></Guard>} />
         <Route path="admin/employees" element={<Guard when={me.is_hr}><AdminEmployees /></Guard>} />
         <Route path="admin/organization" element={<Guard when={me.is_hr}><Organization /></Guard>} />
