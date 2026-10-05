@@ -126,6 +126,10 @@ resource "aws_lambda_function" "api" {
         SES_SENDER            = var.ses_sender
         FRONTEND_URL_PARAM    = local.app_url_param_name
         CORS_ORIGINS          = "http://localhost:5173"
+        # Rule brain only: no Anthropic key, no MCP. /tmp is the writable path on Lambda.
+        AI_BRAIN              = "rules"
+        AI_TOOL_TRANSPORT     = "direct"
+        AI_STORE_URL          = "sqlite:////tmp/ai_store.db"
       },
       local.database_env,
     )
