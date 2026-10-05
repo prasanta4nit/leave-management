@@ -5,13 +5,12 @@ import {
   BookOpen,
   Bot,
   CalendarCheck,
-  Clock,
   FlaskConical,
   Info,
   LayoutGrid,
   ListChecks,
   ShieldCheck,
-  Target,
+  Sparkles,
   UserCog,
   Users,
   Workflow,
@@ -25,8 +24,6 @@ const APP_VERSION = '1.0';
 const CAPABILITIES: { label: string; icon: ReactNode }[] = [
   { label: 'Employee Directory & Profiles', icon: <Users className="h-5 w-5" /> },
   { label: 'Leave & Holiday Management', icon: <CalendarCheck className="h-5 w-5" /> },
-  { label: 'Attendance & Availability', icon: <Clock className="h-5 w-5" /> },
-  { label: 'Performance Goals & Feedback', icon: <Target className="h-5 w-5" /> },
   { label: 'Employee Self-Service', icon: <UserCog className="h-5 w-5" /> },
   { label: 'HR Policies & Information', icon: <BookOpen className="h-5 w-5" /> },
   { label: 'Notifications & Approval Workflows', icon: <BellRing className="h-5 w-5" /> },
@@ -57,7 +54,7 @@ export default function About() {
       </section>
 
       <Card title="Key capabilities" subtitle="What Employee Desk brings together in one place" icon={<LayoutGrid className="h-4 w-4" />}>
-        <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {CAPABILITIES.map((c) => (
             <li key={c.label} className="flex items-center gap-3 rounded-xl border border-slate-200/70 bg-slate-50/50 p-3.5">
               <IconBubble>{c.icon}</IconBubble>
@@ -92,6 +89,18 @@ export default function About() {
               </div>
             </div>
           ))}
+        </div>
+        <div className="mt-4 flex items-start gap-3 rounded-xl border border-dashed border-slate-300 px-4 py-3">
+          <Sparkles className="mt-0.5 h-4 w-4 shrink-0 text-brand-500" />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-slate-800">Generative AI</span>
+              <Badge className="bg-brand-50 text-brand-700 ring-brand-600/15">Future · Planned</Badge>
+            </div>
+            <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+              Generative AI capabilities are planned for a later release, subject to evaluation and approval. They are not part of the current version.
+            </p>
+          </div>
         </div>
         <div className="mt-4">
           <Button variant="soft" size="sm" onClick={() => navigate('/assistant')}>
