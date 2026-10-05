@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { ClipboardList } from 'lucide-react';
+import { ClipboardList, Info } from 'lucide-react';
 import { useState } from 'react';
 import BalanceCards from '../components/BalanceCards';
 import LeaveApplyModal from '../components/LeaveApplyModal';
@@ -60,7 +60,19 @@ export default function Leaves() {
         )}
       </Card>
 
-      <Card title="Your leave policies" subtitle={`Rules for ${countryName(me.country_code)}`}>
+      <Card
+        title="Your leave policies"
+        subtitle={
+          // whitespace-normal: the Card subtitle truncates, but the disclaimer must always be readable
+          <span className="whitespace-normal">
+            Rules for {countryName(me.country_code)}
+            <span className="mt-1 flex items-start gap-1 font-medium text-amber-700">
+              <Info className="mt-px h-3.5 w-3.5 shrink-0" />
+              Demo policies — not official company policy. Please confirm with HR.
+            </span>
+          </span>
+        }
+      >
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {types.data?.map((t) => (
             <div key={t.id} className="rounded-2xl border border-slate-200/70 bg-slate-50/40 p-4">
