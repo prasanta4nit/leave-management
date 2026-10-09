@@ -15,7 +15,7 @@ CloudFront serves the site and forwards `/api/*` to API Gateway, so the browser 
 ## Before apply
 
 1. The MySQL database named in `db_name` already exists, including its tables. Bootstrap does not drop or alter them.
-2. Database login is `db_username` and `db_password`. `db_secret_arn` is optional, only if that login is already stored in Secrets Manager.
+2. Database login is one of: `db_iam_username` for IAM database authentication (recommended, see [IAM database authentication](#iam-database-authentication)); `db_username` and `db_password`; or `db_secret_arn`, only if that login is already stored in Secrets Manager.
 3. The database user can read and write those tables.
 4. Private subnets can reach the database, and can reach AWS APIs through a NAT gateway. If there is no NAT, set `create_vpc_endpoints = true`. That adds five interface endpoints, billed per Availability Zone. Endpoints only cover SES in `aws_region`; cross-region SES still needs NAT.
 5. DNS hostnames and DNS resolution are enabled on the VPC.
@@ -38,6 +38,28 @@ terraform apply
 ```
 
 `terraform.tfvars` is gitignored.
+
+## IAM database authentication
+
+With `db_iam_username` set, the Lambda has no database password. For each new connection it signs a 15-minute token with its IAM role and connects over TLS, verifying the server with the RDS CA bundle in `backend/app/certs`. Terraform grants the role `rds-db:connect` for that one MySQL user. Signing the token is local, so no extra VPC endpoint is needed. `db_host` must be the instance endpoint, because the TLS check matches it against the certificate.
+
+One-time setup:
+
+1. Turn on IAM database authentication for the instance, if it is not already on:
+
+   ```bash
+   aws rds modify-db-instance --db-instance-identifier <instance> --enable-iam-database-authentication --apply-immediately
+   ```
+
+2. Connected as the master user, create the login. Replace `leave_mgmt` with `db_name`. The API adds missing columns at startup and bootstrap creates missing tables, so the user needs DDL rights on this schema.
+
+   ```sql
+   CREATE USER 'leavedesk_app'@'%' IDENTIFIED WITH AWSAuthenticationPlugin AS 'RDS' REQUIRE SSL;
+   GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, ALTER, INDEX, REFERENCES ON `leave_mgmt`.* TO 'leavedesk_app'@'%';
+   ```
+
+3. Set `db_iam_username = "leavedesk_app"` in `terraform.tfvars`, rebuild the bundle with `bash scripts/build-backend.sh` (the CA bundle ships inside it), and run `terraform apply`.
+4. Once the API works, remove `db_password` from `terraform.tfvars`.
 
 ## Frontend
 

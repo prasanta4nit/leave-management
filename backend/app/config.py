@@ -1,5 +1,6 @@
 import json
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import quote_plus
 
 from pydantic import field_validator
@@ -12,13 +13,17 @@ class Settings(BaseSettings):
     app_name: str = "Employee Desk"
     environment: str = "dev"
 
-    # Either a full SQLAlchemy URL, or a Secrets Manager ARN holding
-    # {"username","password","host","port","dbname"} (RDS-managed secret format).
+    # A full SQLAlchemy URL; or a Secrets Manager ARN holding
+    # {"username","password","host","port","dbname"} (RDS-managed secret format);
+    # or DB_IAM_AUTH=true, which logs in as DB_USER with an RDS IAM auth token over TLS.
     database_url: str = "mysql+pymysql://leave:leave@localhost:3306/leave_mgmt"
     db_secret_arn: str = ""
+    db_iam_auth: bool = False
+    db_user: str = ""
     db_host: str = ""
     db_port: int = 3306
     db_name: str = "leave_mgmt"
+    db_ssl_ca: str = str(Path(__file__).parent / "certs" / "rds-global-bundle.pem")
 
     # "cognito" verifies Cognito JWTs; "dev" trusts the X-Dev-User header (local only!).
     auth_mode: str = "cognito"
@@ -55,6 +60,9 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
 
     def resolved_database_url(self) -> str:
+        if self.db_iam_auth:
+            # No password in the URL: database.py supplies a fresh auth token for each new connection.
+            return f"mysql+pymysql://{quote_plus(self.db_user)}@{self.db_host}:{self.db_port}/{self.db_name}?charset=utf8mb4"
         if not self.db_secret_arn:
             return self.database_url
         import boto3
@@ -67,6 +75,17 @@ class Settings(BaseSettings):
         port = s.get("port") or self.db_port
         name = s.get("dbname") or self.db_name
         return f"mysql+pymysql://{user}:{password}@{host}:{port}/{name}?charset=utf8mb4"
+
+    def db_auth_token(self) -> str:
+        """RDS IAM auth token for DB_USER, valid for 15 minutes. Signed locally; no AWS API call."""
+        return _rds_client().generate_db_auth_token(DBHostname=self.db_host, Port=self.db_port, DBUsername=self.db_user)
+
+
+@lru_cache
+def _rds_client():
+    import boto3
+
+    return boto3.client("rds")
 
 
 @lru_cache

@@ -24,6 +24,10 @@ db_password = "the-mysql-password"
 # db_secret_arn  = "arn:aws:secretsmanager:ap-south-1:123456789012:secret:leavedesk/db-AbCdEf"
 # db_kms_key_arn = "arn:aws:kms:ap-south-1:123456789012:key/..."
 
+# Optional, recommended. Log in with IAM database authentication instead of a password.
+# Create the MySQL user first (see README). db_username/db_password/db_secret_arn are then unused.
+# db_iam_username = "leavedesk_app"
+
 # Existing verified SES identity. Do not create a new one here.
 ses_region       = "ap-south-1"
 ses_sender       = "Employee Desk <leave@yourcompany.com>"

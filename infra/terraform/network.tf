@@ -27,8 +27,8 @@ resource "terraform_data" "network_checks" {
     }
 
     precondition {
-      condition     = var.db_secret_arn != "" || (var.db_username != "" && var.db_password != "")
-      error_message = "Set db_username and db_password, or set db_secret_arn."
+      condition     = var.db_iam_username != "" || var.db_secret_arn != "" || (var.db_username != "" && var.db_password != "")
+      error_message = "Set db_iam_username, or db_secret_arn, or db_username and db_password."
     }
   }
 }
@@ -89,7 +89,7 @@ resource "aws_security_group" "endpoints" {
 resource "aws_vpc_endpoint" "interface" {
   for_each = var.create_vpc_endpoints ? toset(concat(
     ["email", "ssm", "logs", "cognito-idp"],
-    var.db_secret_arn == "" ? [] : ["secretsmanager"],
+    local.db_use_secret ? ["secretsmanager"] : [],
   )) : toset([])
 
   vpc_id              = var.vpc_id

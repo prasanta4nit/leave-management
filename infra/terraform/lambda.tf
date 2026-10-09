@@ -29,6 +29,20 @@ resource "aws_iam_role_policy_attachment" "lambda_vpc" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaVPCAccessExecutionRole"
 }
 
+# IAM database auth grants rds-db:connect on the instance's resource id, not its name.
+data "aws_db_instance" "database" {
+  count                  = local.db_use_iam ? 1 : 0
+  db_instance_identifier = var.db_instance_identifier != "" ? var.db_instance_identifier : split(".", var.db_host)[0]
+
+  lifecycle {
+    # The Lambda verifies the TLS certificate against db_host, so it must be this instance's endpoint.
+    postcondition {
+      condition     = self.address == var.db_host
+      error_message = "db_host must be the endpoint of the RDS instance named by db_instance_identifier."
+    }
+  }
+}
+
 data "aws_iam_policy_document" "lambda" {
   statement {
     sid    = "SendMail"
@@ -46,7 +60,17 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   dynamic "statement" {
-    for_each = var.db_secret_arn == "" ? [] : [var.db_secret_arn]
+    for_each = data.aws_db_instance.database
+    content {
+      sid       = "ConnectToDatabaseWithIam"
+      effect    = "Allow"
+      actions   = ["rds-db:connect"]
+      resources = ["arn:aws:rds-db:${data.aws_region.current.name}:${data.aws_caller_identity.current.account_id}:dbuser:${statement.value.resource_id}/${var.db_iam_username}"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = local.db_use_secret ? [var.db_secret_arn] : []
     content {
       sid       = "ReadDatabaseSecret"
       effect    = "Allow"
@@ -56,7 +80,7 @@ data "aws_iam_policy_document" "lambda" {
   }
 
   dynamic "statement" {
-    for_each = var.db_kms_key_arn == "" ? [] : [var.db_kms_key_arn]
+    for_each = local.db_use_secret && var.db_kms_key_arn != "" ? [var.db_kms_key_arn] : []
     content {
       sid       = "DecryptDatabaseSecret"
       effect    = "Allow"
@@ -127,9 +151,9 @@ resource "aws_lambda_function" "api" {
         FRONTEND_URL_PARAM    = local.app_url_param_name
         CORS_ORIGINS          = "http://localhost:5173"
         # Rule brain only: no Anthropic key, no MCP. /tmp is the writable path on Lambda.
-        AI_BRAIN              = "rules"
-        AI_TOOL_TRANSPORT     = "direct"
-        AI_STORE_URL          = "sqlite:////tmp/ai_store.db"
+        AI_BRAIN          = "rules"
+        AI_TOOL_TRANSPORT = "direct"
+        AI_STORE_URL      = "sqlite:////tmp/ai_store.db"
       },
       local.database_env,
     )

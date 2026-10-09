@@ -38,7 +38,17 @@ locals {
 
   ses_identity_name = var.ses_identity_arn == "" ? "" : split("identity/", var.ses_identity_arn)[1]
 
-  database_env = var.db_secret_arn != "" ? {
+  # IAM login wins over a secret, which wins over db_username/db_password.
+  db_use_iam    = var.db_iam_username != ""
+  db_use_secret = !local.db_use_iam && var.db_secret_arn != ""
+
+  database_env = local.db_use_iam ? {
+    DB_IAM_AUTH = "true"
+    DB_USER     = var.db_iam_username
+    DB_HOST     = var.db_host
+    DB_PORT     = tostring(var.db_port)
+    DB_NAME     = var.db_name
+    } : local.db_use_secret ? {
     DB_SECRET_ARN = var.db_secret_arn
     DB_HOST       = var.db_host
     DB_PORT       = tostring(var.db_port)

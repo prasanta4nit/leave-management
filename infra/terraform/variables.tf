@@ -57,6 +57,18 @@ variable "db_secret_arn" {
   }
 }
 
+variable "db_iam_username" {
+  type        = string
+  default     = ""
+  description = "Optional. MySQL user created WITH AWSAuthenticationPlugin. When set, the Lambda logs in with short-lived IAM auth tokens over TLS, and db_username, db_password, and db_secret_arn are not used."
+}
+
+variable "db_instance_identifier" {
+  type        = string
+  default     = ""
+  description = "RDS instance identifier, used to grant rds-db:connect when db_iam_username is set. Defaults to the first label of db_host."
+}
+
 variable "db_username" {
   type        = string
   default     = ""
